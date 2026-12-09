@@ -761,16 +761,39 @@ function sliceCellContent(text: string, width: number): string {
 }
 
 const codeGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const ansiToken = /\u001B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001B\\))/g;
+
+function codeTokens(text: string): string[] {
+  const tokens: string[] = [];
+  let last = 0;
+  for (const match of text.matchAll(ansiToken)) {
+    const index = match.index ?? 0;
+    if (index > last) {
+      for (const { segment } of codeGraphemes.segment(text.slice(last, index))) {
+        tokens.push(segment);
+      }
+    }
+    tokens.push(match[0]);
+    last = index + match[0].length;
+  }
+  if (last < text.length) {
+    for (const { segment } of codeGraphemes.segment(text.slice(last))) {
+      tokens.push(segment);
+    }
+  }
+  return tokens;
+}
 
 function wrapCodeLine(text: string, width: number): string[] {
   // Hard-wrap code on grapheme clusters so a flag emoji is not split.
+  // ANSI controls are one token and add no visible width.
   if (width <= 0) return [text];
   const parts: string[] = [];
   let current = "";
   let currentWidth = 0;
-  for (const { segment } of codeGraphemes.segment(text)) {
+  for (const segment of codeTokens(text)) {
     const segmentWidth = visibleWidth(segment);
-    if (current !== "" && currentWidth + segmentWidth > width) {
+    if (current !== "" && segmentWidth > 0 && currentWidth + segmentWidth > width) {
       parts.push(current);
       current = segment;
       currentWidth = segmentWidth;

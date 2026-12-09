@@ -13,6 +13,17 @@ describe("code blocks", () => {
       .split("\n");
     expect(lines.length).toBeGreaterThan(1);
     expect(lines.join("")).toBe(flag.repeat(100));
+    const colored = render("```js\n" + "const value = 1; ".repeat(30) + "\n```", {
+      color: true,
+      wrap: true,
+      width,
+      codeBox: false,
+    });
+    expect(stripAnsi(colored)).toContain("const value = 1;");
+    expect(stripAnsi(colored)).not.toMatch(/\[[0-9;]*m/);
+    for (const line of colored.split("\n")) {
+      expect(line.endsWith("\u001B")).toBe(false);
+    }
     for (let index = 0; index < lines.length - 1; index += 1) {
       const line = lines[index] ?? "";
       const next = lines[index + 1] ?? "";
