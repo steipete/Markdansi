@@ -9,6 +9,7 @@ import type {
   Root,
   Table,
 } from "./ast.js";
+import ansiRegex from "ansi-regex";
 import sliceAnsi from "slice-ansi";
 import stringWidth from "string-width";
 import stripAnsi from "strip-ansi";
@@ -761,12 +762,11 @@ function sliceCellContent(text: string, width: number): string {
 }
 
 const codeGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const ansiToken = /\u001B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001B\\))/g;
 
 function codeTokens(text: string): string[] {
   const tokens: string[] = [];
   let last = 0;
-  for (const match of text.matchAll(ansiToken)) {
+  for (const match of text.matchAll(ansiRegex())) {
     const index = match.index ?? 0;
     if (index > last) {
       for (const { segment } of codeGraphemes.segment(text.slice(last, index))) {

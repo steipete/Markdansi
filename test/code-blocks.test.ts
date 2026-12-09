@@ -31,6 +31,33 @@ describe("code blocks", () => {
     }
   });
 
+  it("keeps a raw OSC hyperlink and an SGR span whole when code wraps", () => {
+    const open = "\u001b]8;;x\u0007";
+    const close = "\u001b]8;;\u0007";
+    const sgr = "\u001b[31m";
+    const reset = "\u001b[0m";
+    const markdown =
+      "```\n" + `${open}abcdef${close}\n` + `123456${sgr}789012WXYZ${reset}\n` + "```";
+    const options = {
+      width: 12,
+      codeBox: false,
+      color: true,
+      hyperlinks: false,
+      wrap: true,
+      codeWrap: true,
+      highlighter: (code: string) => code,
+    };
+    const lines = render(markdown, options).trimEnd().split("\n");
+    expect(lines[0]).toBe(`${open}abcdef${close}`);
+    expect(lines[1]).toBe(`123456${sgr}789012`);
+    expect(lines[2]).toBe(`WXYZ${reset}`);
+    expect(
+      strip(markdown, { ...options, color: false })
+        .trimEnd()
+        .split("\n"),
+    ).toEqual(["abcdef", "123456789012", "WXYZ"]);
+  });
+
   it("wraps code lines when codeWrap is enabled (default)", () => {
     const md = "```\n0123456789ABCDEFG\n```";
     const out = strip(md, { ...noColor, width: 12, codeBox: false });
