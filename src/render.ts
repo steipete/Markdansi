@@ -760,19 +760,24 @@ function sliceCellContent(text: string, width: number): string {
   return sliced;
 }
 
+const codeGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function wrapCodeLine(text: string, width: number): string[] {
-  // Hard-wrap code even without spaces while keeping ANSI-safe width accounting.
+  // Hard-wrap code on grapheme clusters so a flag emoji is not split.
   if (width <= 0) return [text];
   const parts: string[] = [];
   let current = "";
-  for (const ch of text) {
-    const chWidth = stringWidth(ch);
-    if (visibleWidth(current) + chWidth > width) {
+  let currentWidth = 0;
+  for (const { segment } of codeGraphemes.segment(text)) {
+    const segmentWidth = visibleWidth(segment);
+    if (current !== "" && currentWidth + segmentWidth > width) {
       parts.push(current);
-      current = ch;
+      current = segment;
+      currentWidth = segmentWidth;
       continue;
     }
-    current += ch;
+    current += segment;
+    currentWidth += segmentWidth;
   }
   if (current !== "") parts.push(current);
   return parts.length ? parts : [""];

@@ -5,6 +5,21 @@ import { render, strip } from "../src/index.ts";
 const noColor = { color: false, hyperlinks: false, wrap: true, width: 40 };
 
 describe("code blocks", () => {
+  it.each([40, 80])("does not split flag emojis when wrapping code at width %i", (width) => {
+    const flag = "\u{1F1FA}\u{1F1F8}";
+    const markdown = "```\n" + flag.repeat(100) + "\n```";
+    const lines = strip(markdown, { ...noColor, width })
+      .trimEnd()
+      .split("\n");
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join("")).toBe(flag.repeat(100));
+    for (let index = 0; index < lines.length - 1; index += 1) {
+      const line = lines[index] ?? "";
+      const next = lines[index + 1] ?? "";
+      expect(line.endsWith("\u{1F1FA}") && next.startsWith("\u{1F1F8}")).toBe(false);
+    }
+  });
+
   it("wraps code lines when codeWrap is enabled (default)", () => {
     const md = "```\n0123456789ABCDEFG\n```";
     const out = strip(md, { ...noColor, width: 12, codeBox: false });
