@@ -648,7 +648,10 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
   const cells = [header, ...rows].map((row) =>
     row.children.map((cell) => renderInline(cell.children, ctx)),
   );
-  const colCount = Math.max(...cells.map((r) => r.length));
+  let colCount = 0;
+  for (const row of cells) {
+    if (row.length > colCount) colCount = row.length;
+  }
   const widths: number[] = Array.from({ length: colCount }, () => 1);
   const aligns = node.align || [];
   const pad = ctx.options.tablePadding;
@@ -670,9 +673,12 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
     // Shrink widest columns until the table fits; allow overflow if already at minima
     let over = totalWidth - ctx.options.width;
     while (over > 0) {
-      const i = widths.indexOf(Math.max(...widths));
-      if ((widths[i] ?? minColWidth) <= minColWidth) break;
-      widths[i] = (widths[i] ?? minColWidth) - 1;
+      let widestIndex = 0;
+      for (let index = 1; index < widths.length; index += 1) {
+        if ((widths[index] ?? 0) > (widths[widestIndex] ?? 0)) widestIndex = index;
+      }
+      if ((widths[widestIndex] ?? minColWidth) <= minColWidth) break;
+      widths[widestIndex] = (widths[widestIndex] ?? minColWidth) - 1;
       over -= 1;
     }
   }
@@ -698,8 +704,11 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
         return padCell(padded, width, "left");
       });
     });
-    // Row height = max wrapped lines in any column; pad shorter ones
-    const height = Math.max(...linesPerCol.map((c) => c.length));
+    // Row height = tallest wrapped cell; pad shorter columns.
+    let height = 0;
+    for (const col of linesPerCol) {
+      if (col.length > height) height = col.length;
+    }
     const out: string[][] = [];
     for (let i = 0; i < height; i += 1) {
       const parts = linesPerCol.map((col: string[], idx: number) => {

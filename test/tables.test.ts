@@ -313,6 +313,18 @@ describe("tables", () => {
     expect(out).toMatch(/…/);
   });
 
+  it("renders a table larger than Math.max can spread", () => {
+    // This Node throws RangeError when Math.max is spread 124819 values.
+    const markdown = `| a |\n| --- |\n${"| a |\n".repeat(124_819)}`;
+    const out = strip(markdown, {
+      ...noColor,
+      wrap: false,
+      tableBorder: "none",
+    });
+    expect(out).toContain("a");
+    expect(out.trimEnd().split("\n").length).toBeGreaterThan(124_000);
+  });
+
   it("aligns left/center/right cells", () => {
     const md = `
 | l | c | r |
