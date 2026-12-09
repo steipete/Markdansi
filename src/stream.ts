@@ -75,9 +75,10 @@ function isTableSeparator(line: string): boolean {
   // | --- | --- |
   // |:--- | ---:|
   // --- | ---
+  // | --- |
   const trimmed = line.trim();
-  if (!trimmed.includes("-")) return false;
-  return /^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(trimmed);
+  if (!trimmed.includes("-") || !trimmed.includes("|")) return false;
+  return /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/.test(trimmed);
 }
 
 function looksLikeTableRow(line: string): boolean {

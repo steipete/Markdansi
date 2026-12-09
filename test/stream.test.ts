@@ -68,6 +68,19 @@ describe("markdown streamer (hybrid)", () => {
     expect(s.finish()).toBe("**literal**\n");
   });
 
+  it("streams a one-column table the same way render does", () => {
+    for (const markdown of [
+      "| Col |\n|---|\n| data |\n",
+      "| Col |\n|:---:|\n| data |\n",
+      "| Col |\n| --- |\n| data |\n",
+    ]) {
+      const streamed = createMarkdownStreamer({ render: renderNoColor }).finish(markdown);
+      expect(streamed).toBe(`${renderNoColor(markdown).trimEnd()}\n`);
+    }
+    const bare = createMarkdownStreamer({ render: renderNoColor }).finish("---\n");
+    expect(bare).toBe(`${renderNoColor("---\n").trimEnd()}\n`);
+  });
+
   it("buffers tables until a non-table line", () => {
     const s = createMarkdownStreamer({
       render: renderNoColor,
