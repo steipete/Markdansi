@@ -137,12 +137,12 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       return "";
     }
 
-    // Committed table mode: buffer table rows; flush when it ends.
+    // Committed table mode: keep a pipe row even when every cell is empty.
     if (pending?.kind === "table" && pending.committed) {
       if (line.trim().length === 0) {
         return flushPending() + emitBlankLine();
       }
-      if (!looksLikeTableRow(line)) {
+      if (!line.includes("|")) {
         return flushPending() + processLine(line);
       }
       pending.md += `${line}\n`;

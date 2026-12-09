@@ -155,6 +155,17 @@ describe("markdown streamer (hybrid)", () => {
     expect(out).toContain("Next");
   });
 
+  it("keeps an empty streamed table row that render keeps", () => {
+    const markdown = "| A | B |\n|---|---|\n|   |   |\n| 1 | 2 |\n";
+    const streamed = createMarkdownStreamer({ render: renderNoColor }).finish(markdown);
+    expect(streamed).toBe(`${renderNoColor(markdown).trimEnd()}\n`);
+
+    for (const existing of ["| A | B |\n", "| A | B |\n|---|---|\n| 1 | 2 |\n"]) {
+      const out = createMarkdownStreamer({ render: renderNoColor }).finish(existing);
+      expect(out).toBe(`${renderNoColor(existing).trimEnd()}\n`);
+    }
+  });
+
   it("flushes unterminated fenced code blocks on finish", () => {
     const s = createMarkdownStreamer({
       render: renderNoColor,
