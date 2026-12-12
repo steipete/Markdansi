@@ -9,6 +9,7 @@ import type {
   Root,
   Table,
 } from "./ast.js";
+import ansiRegex from "ansi-regex";
 import sliceAnsi from "slice-ansi";
 import stringWidth from "string-width";
 import stripAnsi from "strip-ansi";
@@ -648,7 +649,10 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
   const cells = [header, ...rows].map((row) =>
     row.children.map((cell) => renderInline(cell.children, ctx)),
   );
-  const colCount = Math.max(...cells.map((r) => r.length));
+  let colCount = 0;
+  for (const row of cells) {
+    if (row.length > colCount) colCount = row.length;
+  }
   const widths: number[] = Array.from({ length: colCount }, () => 1);
   const aligns = node.align || [];
   const pad = ctx.options.tablePadding;
@@ -670,9 +674,12 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
     // Shrink widest columns until the table fits; allow overflow if already at minima
     let over = totalWidth - ctx.options.width;
     while (over > 0) {
-      const i = widths.indexOf(Math.max(...widths));
-      if ((widths[i] ?? minColWidth) <= minColWidth) break;
-      widths[i] = (widths[i] ?? minColWidth) - 1;
+      let widestIndex = 0;
+      for (let index = 1; index < widths.length; index += 1) {
+        if ((widths[index] ?? 0) > (widths[widestIndex] ?? 0)) widestIndex = index;
+      }
+      if ((widths[widestIndex] ?? minColWidth) <= minColWidth) break;
+      widths[widestIndex] = (widths[widestIndex] ?? minColWidth) - 1;
       over -= 1;
     }
   }
@@ -698,8 +705,11 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
         return padCell(padded, width, "left");
       });
     });
-    // Row height = max wrapped lines in any column; pad shorter ones
-    const height = Math.max(...linesPerCol.map((c) => c.length));
+    // Row height = tallest wrapped cell; pad shorter columns.
+    let height = 0;
+    for (const col of linesPerCol) {
+      if (col.length > height) height = col.length;
+    }
     const out: string[][] = [];
     for (let i = 0; i < height; i += 1) {
       const parts = linesPerCol.map((col: string[], idx: number) => {
@@ -760,19 +770,75 @@ function sliceCellContent(text: string, width: number): string {
   return sliced;
 }
 
+let codeGraphemes: Intl.Segmenter | undefined;
+
+function appendCodeSpan(tokens: string[], text: string): void {
+  // Printable ASCII needs no ICU data, including on small-ICU Node builds.
+  if (/^[\x20-\x7e]*$/.test(text)) {
+    for (const char of text) tokens.push(char);
+    return;
+  }
+  codeGraphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  for (const { segment } of codeGraphemes.segment(text)) tokens.push(segment);
+}
+
+function codeTokens(text: string): string[] {
+  const controls: { at: number; text: string }[] = [];
+  let visible = "";
+  let last = 0;
+  for (const match of text.matchAll(ansiRegex())) {
+    const index = match.index ?? 0;
+    visible += text.slice(last, index);
+    controls.push({ at: visible.length, text: match[0] });
+    last = index + match[0].length;
+  }
+  visible += text.slice(last);
+  const graphemes: string[] = [];
+  appendCodeSpan(graphemes, visible);
+  if (controls.length === 0) return graphemes;
+
+  const tokens: string[] = [];
+  let offset = 0;
+  let controlIndex = 0;
+  for (const grapheme of graphemes) {
+    const end = offset + grapheme.length;
+    let cursor = offset;
+    let raw = "";
+    let control = controls[controlIndex];
+    while (control && control.at < end) {
+      raw += visible.slice(cursor, control.at) + control.text;
+      cursor = control.at;
+      controlIndex += 1;
+      control = controls[controlIndex];
+    }
+    tokens.push(raw + visible.slice(cursor, end));
+    offset = end;
+  }
+  const trailing = controls
+    .slice(controlIndex)
+    .map((control) => control.text)
+    .join("");
+  if (trailing) tokens.push(trailing);
+  return tokens;
+}
+
 function wrapCodeLine(text: string, width: number): string[] {
-  // Hard-wrap code even without spaces while keeping ANSI-safe width accounting.
+  // Hard-wrap code on grapheme clusters so a flag emoji is not split.
+  // ANSI controls are one token and add no visible width.
   if (width <= 0) return [text];
   const parts: string[] = [];
   let current = "";
-  for (const ch of text) {
-    const chWidth = stringWidth(ch);
-    if (visibleWidth(current) + chWidth > width) {
+  let currentWidth = 0;
+  for (const segment of codeTokens(text)) {
+    const segmentWidth = visibleWidth(segment);
+    if (current !== "" && segmentWidth > 0 && currentWidth + segmentWidth > width) {
       parts.push(current);
-      current = ch;
+      current = segment;
+      currentWidth = segmentWidth;
       continue;
     }
-    current += ch;
+    current += segment;
+    currentWidth += segmentWidth;
   }
   if (current !== "") parts.push(current);
   return parts.length ? parts : [""];
