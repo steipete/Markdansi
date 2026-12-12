@@ -1,10 +1,63 @@
 import stripAnsi from "strip-ansi";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, strip } from "../src/index.ts";
 
 const noColor = { color: false, hyperlinks: false, wrap: true, width: 40 };
 
 describe("code blocks", () => {
+  it.each([40, 80])("does not split flag emojis when wrapping code at width %i", (width) => {
+    const flag = "\u{1F1FA}\u{1F1F8}";
+    const markdown = "```\n" + flag.repeat(100) + "\n```";
+    const lines = strip(markdown, { ...noColor, width })
+      .trimEnd()
+      .split("\n");
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join("")).toBe(flag.repeat(100));
+    const colored = render("```js\n" + "const value = 1; ".repeat(30) + "\n```", {
+      color: true,
+      wrap: true,
+      width,
+      codeBox: false,
+    });
+    expect(stripAnsi(colored)).toContain("const value = 1;");
+    expect(stripAnsi(colored)).not.toMatch(/\[[0-9;]*m/);
+    for (const line of colored.split("\n")) {
+      expect(line.endsWith("\u001B")).toBe(false);
+    }
+    for (let index = 0; index < lines.length - 1; index += 1) {
+      const line = lines[index] ?? "";
+      const next = lines[index + 1] ?? "";
+      expect(line.endsWith("\u{1F1FA}") && next.startsWith("\u{1F1F8}")).toBe(false);
+    }
+  });
+
+  it("keeps a raw OSC hyperlink and an SGR span whole when code wraps", () => {
+    const open = "\u001b]8;;x\u0007";
+    const close = "\u001b]8;;\u0007";
+    const sgr = "\u001b[31m";
+    const reset = "\u001b[0m";
+    const markdown =
+      "```\n" + `${open}abcdef${close}\n` + `123456${sgr}789012WXYZ${reset}\n` + "```";
+    const options = {
+      width: 12,
+      codeBox: false,
+      color: true,
+      hyperlinks: false,
+      wrap: true,
+      codeWrap: true,
+      highlighter: (code: string) => code,
+    };
+    const lines = render(markdown, options).trimEnd().split("\n");
+    expect(lines[0]).toBe(`${open}abcdef${close}`);
+    expect(lines[1]).toBe(`123456${sgr}789012`);
+    expect(lines[2]).toBe(`WXYZ${reset}`);
+    expect(
+      strip(markdown, { ...options, color: false })
+        .trimEnd()
+        .split("\n"),
+    ).toEqual(["abcdef", "123456789012", "WXYZ"]);
+  });
+
   it("wraps code lines when codeWrap is enabled (default)", () => {
     const md = "```\n0123456789ABCDEFG\n```";
     const out = strip(md, { ...noColor, width: 12, codeBox: false });
@@ -171,4 +224,33 @@ ${Array.from({ length: 12 }, (_, i) => `l${i + 1}`).join("\n")}
     expect(out.startsWith("┌")).toBe(false);
     expect(out.trim()).toBe("solo");
   });
+});
+
+it("wraps printable ASCII code without requiring ICU segmentation", () => {
+  const segment = vi.spyOn(Intl.Segmenter.prototype, "segment").mockImplementation(() => {
+    throw new Error("ICU break iterator unavailable");
+  });
+  try {
+    const output = render("```\n" + "x".repeat(100) + "\n```", {
+      color: false,
+      width: 20,
+      wrap: true,
+      codeBox: false,
+    });
+    expect(output.replace(/\n/g, "")).toBe("x".repeat(100));
+  } finally {
+    segment.mockRestore();
+  }
+});
+
+it("keeps a grapheme together when ANSI style changes inside it", () => {
+  const flag = "\u{1F1FA}\u001b[31m\u{1F1F8}\u001b[0m";
+  const output = render("```\n" + "x".repeat(10) + flag + "X\n```", {
+    color: true,
+    width: 12,
+    wrap: true,
+    codeBox: false,
+  });
+  const lines = stripAnsi(output).trim().split("\n");
+  expect(lines).toEqual(["x".repeat(10) + "\u{1F1FA}\u{1F1F8}", "X"]);
 });
