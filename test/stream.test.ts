@@ -567,3 +567,28 @@ it("bounds parsing work across paragraph breaks in a simple list", () => {
     lexer.mockRestore();
   }
 });
+
+it.each([
+  "> Run this:\n>\n> ```sh\n> # install deps\n> pnpm i\n> ```\n\nafter\n",
+  "> | a | b |\n> | - | - |\n> | 1 | 2 |\n\nafter\n",
+  "> - one\n>   - two\n> - three\n\nafter\n",
+  "> quote\nlazy continuation\n\nafter\n",
+])("streams a blockquote the same way render does: %j", (markdown) => {
+  const stream = createMarkdownStreamer({ render: renderNoColor });
+  let streamed = "";
+  for (const char of markdown) streamed += stream.push(char);
+  streamed += stream.finish();
+  expect(streamed.trimEnd().replace(/\n{2,}/g, "\n")).toBe(
+    renderNoColor(markdown)
+      .trimEnd()
+      .replace(/\n{2,}/g, "\n"),
+  );
+});
+
+it("holds a blockquote until the line after it", () => {
+  const stream = createMarkdownStreamer({ render: renderNoColor });
+  expect(stream.push("> ```sh\n> # install deps\n> ```\n")).toBe("");
+  const out = stream.push("after\n");
+  expect(out).toContain("# install deps");
+  expect(out).toContain("after");
+});
