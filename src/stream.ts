@@ -156,6 +156,7 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
   let listSimple = false;
   let listLazyParagraph = false;
   let listParagraphPrefix = "- paragraph";
+  let quoteLazyParagraph = false;
 
   const emitBlankLine = () => {
     paragraphOpen = false;
@@ -223,8 +224,16 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
 
     // Quote mode: hold the whole blockquote so fences, tables and lists inside it keep their shape.
     if (pending?.kind === "quote" && line.trim().length > 0) {
-      const tokens = marked.lexer(`${pending.md}${line}\n`, { gfm: true });
+      if (/^ {0,3}>/.test(line)) {
+        quoteLazyParagraph = false;
+        pending.md += `${line}\n`;
+        return "";
+      }
+      // After one lazy line the quote ends in a paragraph, so a short probe decides the next one.
+      const probe = quoteLazyParagraph ? "> paragraph\n" : pending.md;
+      const tokens = marked.lexer(`${probe}${line}\n`, { gfm: true });
       if (tokens.length === 1 && tokens[0]?.type === "blockquote") {
+        quoteLazyParagraph = true;
         pending.md += `${line}\n`;
         return "";
       }
@@ -342,6 +351,7 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
     if (/^ {0,3}>/.test(line)) {
       listContent = null;
       const out = flushHeldList() + flushPending();
+      quoteLazyParagraph = false;
       pending = { kind: "quote", md: `${line}\n` };
       return out;
     }
@@ -424,6 +434,7 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
     heldList = null;
     listContent = null;
     listLazyParagraph = false;
+    quoteLazyParagraph = false;
     listEmpty = false;
     listSimple = false;
   };

@@ -573,6 +573,8 @@ it.each([
   "> | a | b |\n> | - | - |\n> | 1 | 2 |\n\nafter\n",
   "> - one\n>   - two\n> - three\n\nafter\n",
   "> quote\nlazy continuation\n\nafter\n",
+  "> quote\nlazy one\nlazy two\n# Heading\n",
+  "> ```\n> code\nafter the fence\n",
 ])("streams a blockquote the same way render does: %j", (markdown) => {
   const stream = createMarkdownStreamer({ render: renderNoColor });
   let streamed = "";
@@ -591,4 +593,22 @@ it("holds a blockquote until the line after it", () => {
   const out = stream.push("after\n");
   expect(out).toContain("# install deps");
   expect(out).toContain("after");
+});
+
+it.each([
+  "> examples\n>\n> ```\n" + "> example\n".repeat(1000) + "> ```\n\nafter\n",
+  "> intro\n" + "lazy continuation\n".repeat(1000) + "\nafter\n",
+])("bounds parsing work for a long blockquote: %#", (markdown) => {
+  const original = marked.lexer;
+  let parsedBytes = 0;
+  const lexer = vi.spyOn(marked, "lexer").mockImplementation((source, options) => {
+    parsedBytes += source.length;
+    return original(source, options);
+  });
+  try {
+    createMarkdownStreamer({ render: (source) => source }).finish(markdown);
+    expect(parsedBytes).toBeLessThan(markdown.length * 10);
+  } finally {
+    lexer.mockRestore();
+  }
 });
