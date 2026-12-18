@@ -572,8 +572,6 @@ it.each([
   "> Run this:\n>\n> ```sh\n> # install deps\n> pnpm i\n> ```\n\nafter\n",
   "> | a | b |\n> | - | - |\n> | 1 | 2 |\n\nafter\n",
   "> - one\n>   - two\n> - three\n\nafter\n",
-  "> quote\nlazy continuation\n\nafter\n",
-  "> quote\nlazy one\nlazy two\n# Heading\n",
   "> ```\n> code\nafter the fence\n",
 ])("streams a blockquote the same way render does: %j", (markdown) => {
   const stream = createMarkdownStreamer({ render: renderNoColor });
@@ -587,6 +585,13 @@ it.each([
   );
 });
 
+it("ends a streamed blockquote at a line without the quote marker", () => {
+  const stream = createMarkdownStreamer({ render: renderNoColor });
+  expect(stream.push("> quoted\n")).toBe("");
+  const out = stream.push("not quoted\n");
+  expect(out).toBe(`${renderNoColor("> quoted").trimEnd()}\nnot quoted\n`);
+});
+
 it("holds a blockquote until the line after it", () => {
   const stream = createMarkdownStreamer({ render: renderNoColor });
   expect(stream.push("> ```sh\n> # install deps\n> ```\n")).toBe("");
@@ -597,7 +602,7 @@ it("holds a blockquote until the line after it", () => {
 
 it.each([
   "> examples\n>\n> ```\n" + "> example\n".repeat(1000) + "> ```\n\nafter\n",
-  "> intro\n" + "lazy continuation\n".repeat(1000) + "\nafter\n",
+  "> intro\nlazy continuation\n".repeat(1000) + "\nafter\n",
 ])("bounds parsing work for a long blockquote: %#", (markdown) => {
   const original = marked.lexer;
   let parsedBytes = 0;

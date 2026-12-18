@@ -104,6 +104,10 @@ function isFenceEnd(line: string, fence: FenceState): boolean {
   return /^[ \t]*$/.test(rest.slice(count));
 }
 
+function isQuoteLine(line: string): boolean {
+  return /^ {0,3}>/.test(line);
+}
+
 function leadingIndent(line: string): number {
   let column = 0;
   for (const char of line) {
@@ -156,7 +160,6 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
   let listSimple = false;
   let listLazyParagraph = false;
   let listParagraphPrefix = "- paragraph";
-  let quoteLazyParagraph = false;
 
   const emitBlankLine = () => {
     paragraphOpen = false;
@@ -222,18 +225,10 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       return flushPending() + processLine(line);
     }
 
-    // Quote mode: hold the whole blockquote so fences, tables and lists inside it keep their shape.
-    if (pending?.kind === "quote" && line.trim().length > 0) {
-      if (/^ {0,3}>/.test(line)) {
-        quoteLazyParagraph = false;
-        pending.md += `${line}\n`;
-        return "";
-      }
-      // After one lazy line the quote ends in a paragraph, so a short probe decides the next one.
-      const probe = quoteLazyParagraph ? "> paragraph\n" : pending.md;
-      const tokens = marked.lexer(`${probe}${line}\n`, { gfm: true });
-      if (tokens.length === 1 && tokens[0]?.type === "blockquote") {
-        quoteLazyParagraph = true;
+    // Quote mode: hold the quoted lines so fences, tables and lists inside them keep their shape.
+    // A line without the marker ends the quote, so a lazy continuation line prints after it.
+    if (pending?.kind === "quote") {
+      if (isQuoteLine(line)) {
         pending.md += `${line}\n`;
         return "";
       }
@@ -348,10 +343,9 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       return out;
     }
 
-    if (/^ {0,3}>/.test(line)) {
+    if (isQuoteLine(line)) {
       listContent = null;
       const out = flushHeldList() + flushPending();
-      quoteLazyParagraph = false;
       pending = { kind: "quote", md: `${line}\n` };
       return out;
     }
@@ -434,7 +428,6 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
     heldList = null;
     listContent = null;
     listLazyParagraph = false;
-    quoteLazyParagraph = false;
     listEmpty = false;
     listSimple = false;
   };
