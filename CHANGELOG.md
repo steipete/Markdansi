@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Streaming: hold a blockquote until it ends, so fenced code, tables and lists inside it render as they do in `render()`.
 - Streaming: preserve one-column tables, empty table rows, and nested list fences. Thanks @SebTardif.
 - Rendering: measure very large tables without argument-limit crashes, and keep grapheme clusters and ANSI controls whole when wrapping code. Thanks @SebTardif.
 - Dependencies: refresh compatible runtime and development packages and the Vite security override.

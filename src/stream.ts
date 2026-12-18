@@ -51,6 +51,7 @@ type PendingBlock =
   | { kind: "table"; committed: false; md: string }
   | { kind: "table"; committed: true; md: string }
   | { kind: "indented"; md: string }
+  | { kind: "quote"; md: string }
   | { kind: "fence"; fence: FenceState; md: string };
 
 function normalizeNewlines(input: string): string {
@@ -101,6 +102,10 @@ function isFenceEnd(line: string, fence: FenceState): boolean {
   while (rest[count] === fence.char) count += 1;
   if (count < fence.len) return false;
   return /^[ \t]*$/.test(rest.slice(count));
+}
+
+function isQuoteLine(line: string): boolean {
+  return /^ {0,3}>/.test(line);
 }
 
 function leadingIndent(line: string): number {
@@ -220,6 +225,16 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       return flushPending() + processLine(line);
     }
 
+    // Quote mode: hold the quoted lines so fences, tables and lists inside them keep their shape.
+    // A line without the marker ends the quote, so a lazy continuation line prints after it.
+    if (pending?.kind === "quote") {
+      if (isQuoteLine(line)) {
+        pending.md += `${line}\n`;
+        return "";
+      }
+      return flushPending() + processLine(line);
+    }
+
     // Committed table mode: keep a pipe row even when every cell is empty.
     if (pending?.kind === "table" && pending.committed) {
       if (line.trim().length === 0) {
@@ -325,6 +340,13 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
     if (leadingIndent(line) >= 4 && listContent === null) {
       const out = flushHeldList() + flushPending();
       pending = { kind: "indented", md: `${line}\n` };
+      return out;
+    }
+
+    if (isQuoteLine(line)) {
+      listContent = null;
+      const out = flushHeldList() + flushPending();
+      pending = { kind: "quote", md: `${line}\n` };
       return out;
     }
 
