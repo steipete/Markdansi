@@ -34,6 +34,7 @@ describe("tables", () => {
 `;
     const out = strip(md, { ...noColor, wrap: true, tableTruncate: false });
     const lines = out.split("\n").filter((l) => l.includes("icon_16x16"));
+    expect(lines).toHaveLength(2);
     lines.forEach((line) => {
       expect(line).not.toMatch(/https?:/);
       expect(line).toContain("icon_16x16");
@@ -63,14 +64,13 @@ describe("tables", () => {
 | --- | --- |
 | icon_16x16@2x.png | 32 |
 `;
-    const out = strip(md, {
+    const out = render(md, {
       ...noColor,
-      wrap: true,
+      color: true,
       hyperlinks: true,
       tableTruncate: false,
       width: 40,
     });
-    // Should render as plain text, not OSC-8 or styled link
     expect(out).toContain("icon_16x16@2x.png");
     expect(out).not.toContain("\u001B]8;;"); // no OSC hyperlink
   });
@@ -179,25 +179,6 @@ describe("tables", () => {
       tableTruncate: false,
     });
     expect(out).toContain(word);
-  });
-
-  it("respects table alignment markers from GFM", () => {
-    const md = `
-| h1 | h2 |
-| :-- | --: |
-| left | right |
-`;
-    const out = strip(md, {
-      ...noColor,
-      width: 30,
-      wrap: true,
-      tableTruncate: false,
-    });
-    const lines = out
-      .trim()
-      .split("\n")
-      .filter((l) => l.includes("│") || l.includes("|"));
-    expect(lines.some((l) => /left/.test(l) && /right/.test(l))).toBe(true);
   });
 
   it("truncates cells by default when width is tight", () => {
@@ -325,15 +306,8 @@ describe("tables", () => {
     expect(out.trimEnd().split("\n").length).toBeGreaterThan(124_000);
   });
 
-  it("aligns left/center/right cells", () => {
-    const md = `
-| l | c | r |
-| :-- | :-: | --: |
-| a | b | c |
-`;
-    const out = strip(md, { ...noColor, width: 40, wrap: true });
-    const line = out.split("\n").find((l) => l.includes("a") && l.includes("c"));
-    expect(line).toBeDefined();
-    expect(line?.includes(" c ")).toBe(true);
+  it("aligns short cell content under wider left, center and right headers", () => {
+    const md = "| left | center | right |\n| :--- | :---: | ---: |\n| a | b | c |";
+    expect(strip(md, noColor)).toContain("│ a    │   b    │     c │");
   });
 });

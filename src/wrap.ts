@@ -148,9 +148,3 @@ export function wrapText(text: string, width: number, wrap: boolean): string[] {
     ? lines.map(({ start: lineStart, end }) => plain.slice(lineStart, end))
     : renderAnsiRanges(text, lines);
 }
-
-export function wrapWithPrefix(text: string, width: number, wrap: boolean, prefix = ""): string[] {
-  if (!wrap) return text.split("\n").map((line) => prefix + line);
-  const w = Math.max(1, width - visibleWidth(prefix));
-  return wrapText(text, w, wrap).map((line) => prefix + line);
-}

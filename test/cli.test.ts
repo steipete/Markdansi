@@ -81,6 +81,8 @@ describe("cli input args", () => {
     ],
     [["--table-border", "rounded"], "--table-border must be unicode, ascii, or none"],
     [["--width"], "--width requires a value"],
+    [["--code-wrap=0"], "unknown option: --code-wrap=0"],
+    [["--table-truncate=false=true"], "unknown option: --table-truncate=false=true"],
     [["--wat"], "unknown option: --wat"],
   ])("rejects invalid arguments: %j", (input, message) => {
     expect(() => parseArgs(["node", "cli", ...input])).toThrow(message);

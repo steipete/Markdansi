@@ -47,7 +47,7 @@ export const themeNames = [
 
 export type ThemeName = (typeof themeNames)[number];
 
-export type Highlighter = (code: string, lang?: string) => string;
+type Highlighter = (code: string, lang?: string) => string;
 
 export interface RenderOptions {
   wrap?: boolean;

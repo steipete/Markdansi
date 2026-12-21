@@ -474,15 +474,6 @@ it.each([
   expect(stream.finish("    **literal**\n\n\n## After\n")).toContain(`**literal**${gap}After`);
 });
 
-it("streams a long lazy list paragraph without repeatedly parsing its prefix", () => {
-  const stream = createMarkdownStreamer({ render: (markdown) => markdown });
-  const markdown = "- first\n" + "continuation\n".repeat(10000);
-  const started = performance.now();
-  const result = stream.finish(markdown);
-  expect(result).toContain("first\ncontinuation");
-  expect(performance.now() - started).toBeLessThan(5000);
-});
-
 it("uses the original list indentation when testing a cached continuation", () => {
   const stream = createMarkdownStreamer({ render: renderNoColor });
   const input = "100. Item\ncontinuation\n  ```\n  code\n```\nAfter\n";
@@ -514,58 +505,10 @@ it("ends an empty list before a following top-level fence", () => {
   );
 });
 
-it("bounds parsing work for many fences in one list item", () => {
-  const original = marked.lexer;
-  let parsedBytes = 0;
-  const lexer = vi.spyOn(marked, "lexer").mockImplementation((source, options) => {
-    parsedBytes += source.length;
-    return original(source, options);
-  });
-  const markdown = "- examples\n" + "  ```\n  example\n  ```\n\n".repeat(1000);
-  try {
-    createMarkdownStreamer({ render: (source) => source }).finish(markdown);
-    expect(parsedBytes).toBeLessThan(markdown.length * 10);
-  } finally {
-    lexer.mockRestore();
-  }
-});
-
-it("bounds parsing work when a streamed table has a long header", () => {
-  const original = marked.lexer;
-  let parsedBytes = 0;
-  const lexer = vi.spyOn(marked, "lexer").mockImplementation((source, options) => {
-    parsedBytes += source.length;
-    return original(source, options);
-  });
-  const markdown = `| ${"long header ".repeat(1000)} |\n| - |\n` + "row\n".repeat(1000);
-  try {
-    createMarkdownStreamer({ render: (source) => source }).finish(markdown);
-    expect(parsedBytes).toBeLessThan(markdown.length * 10);
-  } finally {
-    lexer.mockRestore();
-  }
-});
-
 it("does not commit a table with mismatched header and delimiter counts", () => {
   const stream = createMarkdownStreamer({ render: renderNoColor });
   stream.push("| A | B |\n| --- |\n");
   expect(stream.push("Next\n")).toContain("Next");
-});
-
-it("bounds parsing work across paragraph breaks in a simple list", () => {
-  const original = marked.lexer;
-  let parsedBytes = 0;
-  const lexer = vi.spyOn(marked, "lexer").mockImplementation((source, options) => {
-    parsedBytes += source.length;
-    return original(source, options);
-  });
-  const markdown = "- Item" + "\n\n  Paragraph text\nwrapped continuation".repeat(1000) + "\n";
-  try {
-    createMarkdownStreamer({ render: (source) => source }).finish(markdown);
-    expect(parsedBytes).toBeLessThan(markdown.length * 10);
-  } finally {
-    lexer.mockRestore();
-  }
 });
 
 it.each([
@@ -601,9 +544,13 @@ it("holds a blockquote until the line after it", () => {
 });
 
 it.each([
-  "> examples\n>\n> ```\n" + "> example\n".repeat(1000) + "> ```\n\nafter\n",
-  "> intro\nlazy continuation\n".repeat(1000) + "\nafter\n",
-])("bounds parsing work for a long blockquote: %#", (markdown) => {
+  ["many fences", "- examples\n" + "  ```\n  example\n  ```\n\n".repeat(1000)],
+  ["long table header", `| ${"long header ".repeat(1000)} |\n| - |\n` + "row\n".repeat(1000)],
+  ["list paragraphs", "- Item" + "\n\n  Paragraph text\nwrapped continuation".repeat(1000) + "\n"],
+  ["lazy list", "- first\n" + "continuation\n".repeat(10000)],
+  ["quoted fence", "> examples\n>\n> ```\n" + "> example\n".repeat(1000) + "> ```\n\nafter\n"],
+  ["lazy quotes", "> intro\nlazy continuation\n".repeat(1000) + "\nafter\n"],
+])("bounds parsing work for %s", (_name, markdown) => {
   const original = marked.lexer;
   let parsedBytes = 0;
   const lexer = vi.spyOn(marked, "lexer").mockImplementation((source, options) => {
@@ -611,9 +558,24 @@ it.each([
     return original(source, options);
   });
   try {
-    createMarkdownStreamer({ render: (source) => source }).finish(markdown);
+    const output = createMarkdownStreamer({ render: (source) => source }).finish(markdown);
+    expect(output).toContain(markdown.split("\n", 2).join("\n"));
     expect(parsedBytes).toBeLessThan(markdown.length * 10);
   } finally {
     lexer.mockRestore();
   }
+});
+
+it("treats split CRLF as one newline without delaying a bare CR", () => {
+  const stream = createMarkdownStreamer({ render: renderNoColor, spacing: "preserve" });
+  expect(stream.push("A\r")).toBe("A\n");
+  expect(stream.push("")).toBe("");
+  expect(stream.push("\nB\r\nC\r")).toBe("B\nC\n");
+  expect(stream.finish("\n\nD")).toBe("\nD\n");
+});
+
+it("preserves split CRLF inside fences", () => {
+  const stream = createMarkdownStreamer({ render: (md) => md });
+  expect(stream.push("```\r")).toBe("");
+  expect(stream.finish("\ncode\r\n```")).toBe("```\ncode\n```\n");
 });

@@ -70,7 +70,7 @@ const contrast: Theme = {
   tableCell: { color: "white" },
 };
 
-export type Themes = Record<ThemeName, Theme> & Record<string, Theme>;
+type Themes = Record<ThemeName, Theme> & Record<string, Theme>;
 
 export const themes: Themes = {
   default: Object.freeze(base),
@@ -98,14 +98,10 @@ function applyColor(fn: ChalkInstance, color: ColorName, background = false): Ch
   return indexed[name] ?? fn;
 }
 
-/**
- * Create a Chalk-based styling helper that applies StyleIntent safely.
- */
 export function createStyler({ color }: { color: boolean }): Styler {
-  const level = color ? 3 : 0;
-  const chalk = new Chalk({ level }) as ChalkInstance;
-  const apply: Styler = (text, style = {}) => {
-    if (!color) return text;
+  if (!color) return (text) => text;
+  const chalk = new Chalk({ level: 3 });
+  return (text, style = {}) => {
     let fn: ChalkInstance = chalk;
     if (style.color) fn = applyColor(fn, style.color);
     if (style.bgColor) fn = applyColor(fn, style.bgColor, true);
@@ -116,5 +112,4 @@ export function createStyler({ color }: { color: boolean }): Styler {
     if (style.strike) fn = fn.strikethrough;
     return fn(text);
   };
-  return apply;
 }

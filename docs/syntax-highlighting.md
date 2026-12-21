@@ -2,7 +2,7 @@
 
 Markdansi does not bundle a syntax highlighter. Supply a `highlighter(code, language)` function to `createRenderer()` when fenced code should use syntax colors.
 
-The hook may add ANSI styling, but it must preserve the number and placement of newlines. Markdansi applies code boxes, gutters, and wrapping after the hook returns.
+Markdansi wraps code first and calls the hook for each resulting segment. Return the styled text without adding newlines. Markdansi adds gutters and boxes afterward.
 
 ## Shiki example
 

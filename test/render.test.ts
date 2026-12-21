@@ -188,7 +188,7 @@ describe("lists and tasks", () => {
 
   it("splits loose lists with blank line", () => {
     const out = strip("- item 1\n\n- item 2", noColor);
-    expect(out.split("\n").filter((l) => l === "").length).toBeGreaterThan(0);
+    expect(out).toBe("- item 1\n\n- item 2\n\n");
   });
 
   it("keeps ordered lists separate around blockquotes", () => {
