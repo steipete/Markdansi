@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Rendering: drop the trailing newline Marked leaves on code text, so indented code at the end of a file and a fence that ends in a blank line get no extra empty row. A one-line indented block at the end of a file now renders without a box. Thanks @devYRPauli.
+- Rendering: drop the trailing newline Marked leaves on code text, so indented code at the end of a file and a fence that ends in a blank line get no extra empty row. A one-line indented block at the end of a file now renders without a box. Thanks @devYRPauli (#51).
 
 ## 0.3.10 (2026-12-21)
 
