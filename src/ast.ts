@@ -1,130 +1,42 @@
-export type Position = unknown;
+export type Link = { type: "link"; url: string; children: InlineNode[] };
 
-type Node = {
-  type: string;
-  position?: Position;
-};
+export type InlineNode =
+  | { type: "text" | "inlineCode" | "html"; value: string }
+  | { type: "emphasis" | "strong" | "delete"; children: InlineNode[] }
+  | Link
+  | { type: "break" };
 
-export type Text = Node & {
-  type: "text";
-  value: string;
-};
+export type Paragraph = { type: "paragraph"; children: InlineNode[] };
+export type Heading = { type: "heading"; children: InlineNode[] };
+export type Blockquote = { type: "blockquote"; children: BlockNode[] };
+export type Code = { type: "code"; value: string; lang: string | undefined };
+export type Definition = { type: "definition"; identifier: string; url: string; title: string };
 
-export type Emphasis = Node & {
-  type: "emphasis";
-  children: InlineNode[];
-};
-
-export type Strong = Node & {
-  type: "strong";
-  children: InlineNode[];
-};
-
-export type Delete = Node & {
-  type: "delete";
-  children: InlineNode[];
-};
-
-export type InlineCode = Node & {
-  type: "inlineCode";
-  value: string;
-};
-
-export type Link = Node & {
-  type: "link";
-  url: string;
-  title?: string | null | undefined;
-  children: InlineNode[];
-};
-
-export type Break = Node & {
-  type: "break";
-};
-
-export type Html = Node & {
-  type: "html";
-  value: string;
-};
-
-export type InlineNode = Text | Emphasis | Strong | Delete | InlineCode | Link | Break | Html;
-
-export type Paragraph = Node & {
-  type: "paragraph";
-  children: InlineNode[];
-};
-
-export type Heading = Node & {
-  type: "heading";
-  depth: number;
-  children: InlineNode[];
-};
-
-export type ThematicBreak = Node & {
-  type: "thematicBreak";
-};
-
-export type Blockquote = Node & {
-  type: "blockquote";
-  children: BlockNode[];
-};
-
-export type List = Node & {
+export type List = {
   type: "list";
-  ordered?: boolean | undefined;
-  start?: number | null | undefined;
-  spread?: boolean | undefined;
+  ordered: boolean;
+  start: number;
+  spread: boolean;
   children: ListItem[];
 };
 
-export type ListItem = Node & {
-  type: "listItem";
-  checked?: boolean | null | undefined;
-  spread?: boolean | undefined;
+export type ListItem = {
+  checked: boolean | null;
   children: BlockNode[];
 };
 
-export type Code = Node & {
-  type: "code";
-  value: string;
-  lang?: string | null | undefined;
-  meta?: string | null | undefined;
-};
-
-export type TableCell = Node & {
-  type: "tableCell";
-  children: InlineNode[];
-};
-
-export type TableRow = Node & {
-  type: "tableRow";
-  children: TableCell[];
-};
-
-export type Table = Node & {
+export type Table = {
   type: "table";
-  align?: Array<"left" | "right" | "center" | null> | undefined;
-  children: TableRow[];
-};
-
-export type Definition = Node & {
-  type: "definition";
-  identifier: string;
-  url?: string | undefined;
-  title?: string | null | undefined;
+  align: Array<"left" | "right" | "center" | null>;
+  rows: InlineNode[][][];
 };
 
 export type BlockNode =
   | Paragraph
   | Heading
-  | ThematicBreak
+  | { type: "thematicBreak" }
   | Blockquote
   | List
-  | ListItem
   | Code
   | Table
   | Definition;
-
-export type Root = Node & {
-  type: "root";
-  children: BlockNode[];
-};

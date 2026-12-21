@@ -6,39 +6,26 @@ import type {
   List,
   ListItem,
   Paragraph,
-  Root,
+  Definition,
+  BlockNode,
+  InlineNode,
   Table,
 } from "./ast.js";
 import ansiRegex from "ansi-regex";
 import sliceAnsi from "slice-ansi";
 import stringWidth from "string-width";
 import stripAnsi from "strip-ansi";
-import { hyperlinkSupported, osc8 } from "./hyperlink.js";
+import { createSupportsHyperlinks } from "supports-hyperlinks";
 import { parse } from "./parser.js";
 import type { Styler } from "./theme.js";
 import { createStyler, themes } from "./theme.js";
-import type { RenderOptions, StyleIntent, Theme } from "./types.js";
-import { visibleWidth, wrapText, wrapWithPrefix } from "./wrap.js";
+import type { RenderOptions, Theme } from "./types.js";
+import { visibleWidth, wrapText } from "./wrap.js";
 
-type BorderStyle = "unicode" | "ascii" | "none";
-
-type ResolvedOptions = {
-  wrap: boolean;
-  width?: number | undefined;
-  color: boolean;
-  hyperlinks: boolean;
-  theme: Theme & { inlineCode?: StyleIntent; blockCode?: StyleIntent };
-  highlighter?: RenderOptions["highlighter"];
-  listIndent: number;
-  quotePrefix: string;
-  tableBorder: BorderStyle;
-  tablePadding: number;
-  tableDense: boolean;
-  tableTruncate: boolean;
-  tableEllipsis: string;
-  codeBox: boolean;
-  codeGutter: boolean;
-  codeWrap: boolean;
+type ResolvedOptions = Required<Omit<RenderOptions, "theme" | "width" | "highlighter">> & {
+  theme: Theme;
+  width: number | undefined;
+  highlighter: RenderOptions["highlighter"];
 };
 
 type RenderContext = {
@@ -58,88 +45,58 @@ function dedent(markdown: string): string {
   return lines.map((l) => l.slice(Math.min(minIndent, l.length))).join("\n");
 }
 
-function resolveOptions(userOptions: RenderOptions = {}): ResolvedOptions {
-  const wrap = userOptions.wrap !== undefined ? userOptions.wrap : true;
-  const baseWidth = userOptions.width ?? (wrap ? process.stdout.columns || 80 : undefined);
-  const color = userOptions.color !== undefined ? userOptions.color : process.stdout.isTTY;
-  // OSC hyperlinks require color support; if color is off, force hyperlinks off too
-  const hyperlinks =
-    userOptions.hyperlinks !== undefined ? userOptions.hyperlinks : color && hyperlinkSupported();
-  const effectiveHyperlinks = color ? hyperlinks : false;
-  const baseTheme = themes.default ?? {};
-  const userTheme =
-    userOptions.theme && typeof userOptions.theme === "object"
-      ? userOptions.theme
-      : themes[userOptions.theme || "default"] || baseTheme;
-  const mergedTheme: ResolvedOptions["theme"] = {
-    ...baseTheme,
-    ...userTheme,
-    inlineCode:
-      userTheme?.inlineCode || userTheme?.code || baseTheme.inlineCode || baseTheme.code || {},
-    blockCode:
-      userTheme?.blockCode || userTheme?.code || baseTheme.blockCode || baseTheme.code || {},
-  };
-  const highlighter = userOptions.highlighter;
-  const listIndent = userOptions.listIndent ?? 2;
-  const quotePrefix = userOptions.quotePrefix ?? "│ ";
-  const tableBorder = userOptions.tableBorder || "unicode";
-  const tablePadding = userOptions.tablePadding ?? 1;
-  const tableDense = userOptions.tableDense ?? false;
-  const tableTruncate = userOptions.tableTruncate ?? true;
-  const tableEllipsis = userOptions.tableEllipsis ?? "…";
-  const codeBox = userOptions.codeBox ?? true;
-  const codeGutter = userOptions.codeGutter ?? false;
-  const codeWrap = userOptions.codeWrap ?? true;
-  const resolved: ResolvedOptions = {
+function resolveOptions(options: RenderOptions): ResolvedOptions {
+  const wrap = options.wrap ?? true;
+  const color = options.color ?? Boolean(process.stdout.isTTY);
+  const base = themes.default;
+  const theme =
+    typeof options.theme === "object" && options.theme
+      ? options.theme
+      : (themes[options.theme || "default"] ?? base);
+  return {
     wrap,
+    width: options.width ?? (wrap ? process.stdout.columns || 80 : undefined),
     color,
-    hyperlinks: effectiveHyperlinks,
-    theme: mergedTheme,
-    highlighter,
-    listIndent,
-    quotePrefix,
-    tableBorder,
-    tablePadding,
-    tableDense,
-    tableTruncate,
-    tableEllipsis,
-    codeBox,
-    codeGutter,
-    codeWrap,
+    hyperlinks: color && (options.hyperlinks ?? createSupportsHyperlinks(process.stdout)),
+    theme: {
+      ...base,
+      ...theme,
+      inlineCode: theme.inlineCode ?? theme.code ?? base.inlineCode ?? base.code ?? {},
+      blockCode: theme.blockCode ?? theme.code ?? base.blockCode ?? base.code ?? {},
+    },
+    highlighter: options.highlighter,
+    listIndent: options.listIndent ?? 2,
+    quotePrefix: options.quotePrefix ?? "│ ",
+    tableBorder: options.tableBorder ?? "unicode",
+    tablePadding: options.tablePadding ?? 1,
+    tableDense: options.tableDense ?? false,
+    tableTruncate: options.tableTruncate ?? true,
+    tableEllipsis: options.tableEllipsis ?? "…",
+    codeBox: options.codeBox ?? true,
+    codeGutter: options.codeGutter ?? false,
+    codeWrap: options.codeWrap ?? true,
   };
-  if (baseWidth !== undefined) resolved.width = baseWidth;
-  return resolved;
 }
 
-/**
- * Normalize parsed nodes to avoid misclassifying reference-style metadata as code.
- * Some sources emit footnote-like link definitions where the title is placed
- * on the following indented lines (often copied with tabs). When GFM parsing
- * misses the closing quote, those continuations become indented code blocks.
- * To keep output readable, merge such continuations back into the definition
- * paragraph and render as regular text.
- */
-function extractText(node: { value?: unknown; children?: unknown }): string {
-  if (typeof node.value === "string") return node.value;
-  if (Array.isArray(node.children)) {
-    return node.children.map((child) => extractText(child as never)).join("");
-  }
-  return "";
+function extractText(nodes: InlineNode[]): string {
+  return nodes
+    .map((node) => {
+      if ("value" in node) return node.value;
+      return "children" in node ? extractText(node.children) : "";
+    })
+    .join("");
 }
 
-function getParagraphText(node: Paragraph): string {
-  return extractText(node);
-}
+// An indented continuation of a reference title can be parsed as a code block.
+function normalizeNodes(nodes: BlockNode[]): BlockNode[] {
+  const normalized: BlockNode[] = [];
 
-function normalizeNodes(tree: Root): Root {
-  const normalized: Root["children"] = [];
-
-  for (let i = 0; i < tree.children.length; i += 1) {
-    const node = tree.children[i];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
     if (node?.type === "paragraph" && node.children.length >= 1) {
-      const text = getParagraphText(node);
+      const text = extractText(node.children);
       const defMatch = text.match(/^\[(\d+|\w+)]:\s+\S.*"\s*$/);
-      const next = tree.children[i + 1];
+      const next = nodes[i + 1];
       if (defMatch && next?.type === "code" && !next.lang) {
         const continuation = next.value
           .replace(/^[ \t>]+/gm, " ")
@@ -151,7 +108,6 @@ function normalizeNodes(tree: Root): Root {
         normalized.push({
           type: "paragraph",
           children: [{ type: "text", value: merged }],
-          position: node.position,
         });
         i += 1; // skip the consumed code block
         continue;
@@ -165,7 +121,6 @@ function normalizeNodes(tree: Root): Root {
         normalized.push({
           type: "paragraph",
           children: [{ type: "text", value: stripped }],
-          position: node.position,
         });
         continue;
       }
@@ -174,69 +129,33 @@ function normalizeNodes(tree: Root): Root {
     if (node) normalized.push(node);
   }
 
-  const mergedCodes = mergeAdjacentCodeBlocks(normalized);
-  const taggedDiffs = mergedCodes.map((child) => tagDiffBlock(child)) as Root["children"];
-  return { ...tree, children: taggedDiffs };
+  return mergeAdjacentCodeBlocks(normalized).map(tagDiffBlock);
 }
 
 function flattenCodeList(list: List): Code | null {
-  if (
-    !list.children.length ||
-    !list.children.every(
-      (item) =>
-        item.children.length === 1 &&
-        item.children[0]?.type === "code" &&
-        (item.children[0] as Code).value !== undefined,
-    )
-  )
-    return null;
-
-  const codes = list.children.map((item) => item.children[0] as Code);
-  const sameLang = codes.every((c) => c.lang === codes[0]?.lang);
-  const lang = sameLang ? (codes[0]?.lang ?? undefined) : undefined;
-
-  return {
-    type: "code",
-    lang: lang ?? undefined,
-    value: codes.map((c) => c.value).join("\n"),
-    position: list.position,
-  };
+  const codes: Code[] = [];
+  for (const item of list.children) {
+    const [child] = item.children;
+    if (item.children.length !== 1 || child?.type !== "code") return null;
+    codes.push(child);
+  }
+  const first = codes[0];
+  if (!first) return null;
+  const lang = codes.every((code) => code.lang === first.lang) ? first.lang : undefined;
+  return { type: "code", lang, value: codes.map((code) => code.value).join("\n") };
 }
 
-function mergeAdjacentCodeBlocks(nodes: Root["children"]): Root["children"] {
-  const out: Root["children"] = [];
-  let pending: Code | null = null;
-
-  const flush = () => {
-    if (pending) {
-      out.push(pending);
-      pending = null;
-    }
-  };
-
+function mergeAdjacentCodeBlocks(nodes: BlockNode[]): BlockNode[] {
+  const out: BlockNode[] = [];
   for (const node of nodes) {
-    const code =
-      node?.type === "code" ? (node as Code) : node?.type === "list" ? flattenCodeList(node) : null;
-    if (code) {
-      if (pending && (pending.lang === code.lang || (!pending.lang && !code.lang))) {
-        pending = {
-          type: "code",
-          lang: pending.lang,
-          meta: pending.meta,
-          value: `${pending.value}\n${code.value}`,
-          position: pending.position,
-        };
-      } else {
-        flush();
-        pending = code;
-      }
-      continue;
+    const block = node.type === "list" ? (flattenCodeList(node) ?? node) : node;
+    const previous = out.at(-1);
+    if (block.type === "code" && previous?.type === "code" && previous.lang === block.lang) {
+      previous.value += `\n${block.value}`;
+    } else {
+      out.push(block);
     }
-
-    flush();
-    out.push(node);
   }
-  flush();
   return out;
 }
 
@@ -258,9 +177,9 @@ function looksLikeDiff(text: string): boolean {
   return markers >= Math.max(3, Math.ceil(nonEmpty.length * 0.6));
 }
 
-function tagDiffBlock(node: Root["children"][number]): Root["children"][number] {
-  if (node?.type === "code" && !node.lang && looksLikeDiff(node.value)) {
-    return { ...(node as Code), lang: "diff" };
+function tagDiffBlock(node: BlockNode): BlockNode {
+  if (node.type === "code" && !node.lang && looksLikeDiff(node.value)) {
+    return { ...node, lang: "diff" };
   }
   return node;
 }
@@ -302,9 +221,9 @@ const TABLE_BOX = {
 export function render(markdown: string, userOptions: RenderOptions = {}): string {
   const options = resolveOptions(userOptions);
   const style = createStyler({ color: options.color });
-  const tree = normalizeNodes(parse(dedent(markdown)));
+  const nodes = normalizeNodes(parse(dedent(markdown)));
   const ctx: RenderContext = { options, style };
-  const body = renderChildren(tree.children, ctx, true).join("");
+  const body = renderChildren(nodes, ctx).join("");
   return options.color ? body : stripAnsi(body);
 }
 
@@ -315,11 +234,7 @@ export function createRenderer(options?: RenderOptions) {
   return (md: string) => render(md, options);
 }
 
-function renderChildren(
-  children: Root["children"],
-  ctx: RenderContext,
-  isTightList = false,
-): string[] {
+function renderChildren(children: BlockNode[], ctx: RenderContext): string[] {
   const out: string[][] = [];
   for (let i = 0; i < children.length; i += 1) {
     const node = children[i];
@@ -333,22 +248,17 @@ function renderChildren(
       const langMatch = node.children[0]?.value.trim().match(/^\[([^\]]+)]$/);
       const next = children[i + 1];
       if (langMatch && next && next.type === "code" && !next.lang) {
-        (next as Code).lang = langMatch[1];
-        i += 1; // skip label paragraph, render the code next
-        out.push(renderNode(next, ctx, isTightList));
+        i += 1;
+        out.push(renderCodeBlock({ ...next, lang: langMatch[1] }, ctx));
         continue;
       }
     }
-    out.push(renderNode(node, ctx, isTightList));
+    out.push(renderNode(node, ctx));
   }
   return out.flat();
 }
 
-function renderNode(
-  node: Root["children"][number],
-  ctx: RenderContext,
-  isTightList: boolean,
-): string[] {
+function renderNode(node: BlockNode, ctx: RenderContext): string[] {
   switch (node.type) {
     case "paragraph":
       return renderParagraph(node, ctx);
@@ -360,16 +270,12 @@ function renderNode(
       return renderBlockquote(node, ctx);
     case "list":
       return renderList(node, ctx);
-    case "listItem":
-      return renderListItem(node, ctx, isTightList);
     case "code":
       return renderCodeBlock(node, ctx);
     case "table":
       return renderTable(node, ctx);
     case "definition":
-      return renderDefinition(node, ctx);
-    default:
-      return []; // inline handled elsewhere or intentionally skipped
+      return renderDefinition(node);
   }
 }
 
@@ -377,13 +283,10 @@ function renderParagraph(node: Paragraph, ctx: RenderContext): string[] {
   const text = normalizeParagraphInlineText(renderInline(node.children, ctx));
   const rawLines = text.split("\n");
   const normalized: string[] = [];
-  const defPattern = /^\[[^\]]+]:\s+\S/;
   let inDefinitions = false;
   for (const line of rawLines) {
-    if (defPattern.test(line) && normalized.length > 0 && normalized.at(-1) !== "") {
-      normalized.push(""); // insert blank line before footer-style definitions
-    }
-    if (defPattern.test(line)) {
+    if (definitionPattern.test(line)) {
+      if (normalized.length > 0 && normalized.at(-1) !== "") normalized.push("");
       inDefinitions = true;
       normalized.push(line);
       continue;
@@ -395,14 +298,18 @@ function renderParagraph(node: Paragraph, ctx: RenderContext): string[] {
     inDefinitions = false;
     normalized.push(line);
   }
-  const lines = wrapWithPrefix(normalized.join("\n"), ctx.options.width ?? 80, ctx.options.wrap);
+  const lines = wrapText(
+    normalized.join("\n"),
+    Math.max(1, ctx.options.width ?? 80),
+    ctx.options.wrap,
+  );
   return lines.map((l) => `${l}\n`);
 }
 
 function renderHeading(node: Heading, ctx: RenderContext): string[] {
   const text = renderInline(node.children, ctx);
   const styled = ctx.style(text, ctx.options.theme.heading);
-  const lines = wrapWithPrefix(styled, ctx.options.width ?? 80, ctx.options.wrap);
+  const lines = wrapText(styled, Math.max(1, ctx.options.width ?? 80), ctx.options.wrap);
   return [`\n${lines.join("\n")}\n`];
 }
 
@@ -424,26 +331,20 @@ function renderBlockquote(node: Blockquote, ctx: RenderContext): string[] {
 }
 
 function renderList(node: List, ctx: RenderContext): string[] {
-  const tight = node.spread === false;
-  const items = node.children.flatMap((item: ListItem, idx: number) =>
-    renderListItem(item, ctx, tight, Boolean(node.ordered), node.start ?? 1, idx),
-  );
-  return items;
+  return node.children.flatMap((item, index) => {
+    const marker = node.ordered ? `${node.start + index}.` : "-";
+    return renderListItem(item, ctx, !node.spread, marker);
+  });
 }
 
 function renderListItem(
   node: ListItem,
   ctx: RenderContext,
   tight: boolean,
-  ordered = false,
-  start = 1,
-  idx = 0,
+  marker: string,
 ): string[] {
-  const marker = ordered ? `${start + idx}.` : "-";
-  const markerStyled = ctx.style(marker, ctx.options.theme.listMarker);
-  const isTask = typeof node.checked === "boolean";
-  const box = isTask && node.checked ? "[x]" : "[ ]";
-  const bullet = isTask ? `${ctx.style(box, ctx.options.theme.listMarker)} ` : `${markerStyled} `;
+  const label = node.checked === null ? marker : node.checked ? "[x]" : "[ ]";
+  const bullet = `${ctx.style(label, ctx.options.theme.listMarker)} `;
   const indent = " ".repeat(ctx.options.listIndent);
 
   // Children render from column 0 at the width left beside the bullet, so nested
@@ -454,7 +355,7 @@ function renderListItem(
       ? undefined
       : Math.max(1, width - Math.max(indent.length, visibleWidth(bullet)));
   const childCtx: RenderContext = { ...ctx, options: { ...ctx.options, width: childWidth } };
-  const content = renderChildren(node.children, childCtx, tight).join("").trimEnd().split("\n");
+  const content = renderChildren(node.children, childCtx).join("").trimEnd().split("\n");
 
   // Drop leading blank lines so bullets prefix real content (e.g., headings in lists)
   while (content.length && (content[0]?.trim() ?? "") === "") {
@@ -466,19 +367,16 @@ function renderListItem(
   return lines.map((l) => `${l}\n`);
 }
 
-function renderDefinition(
-  node: Root["children"][number] & { type: "definition" },
-  _ctx: RenderContext,
-): string[] {
+function renderDefinition(node: Definition): string[] {
   const title = node.title ? ` "${node.title}"` : "";
-  const line = `[${node.identifier}]: ${node.url ?? ""}${title}`;
+  const line = `[${node.identifier}]: ${node.url}${title}`;
   // Insert a leading blank line to visually separate footers from body.
   return [`\n${line}\n`];
 }
 
 function renderCodeBlock(node: Code, ctx: RenderContext): string[] {
   const theme = ctx.options.theme.blockCode || ctx.options.theme.inlineCode;
-  const lines = (node.value ?? "").split("\n");
+  const lines = node.value.split("\n");
   const isDiff = node.lang === "diff";
   const gutterWidth = ctx.options.codeGutter ? String(lines.length).length + 2 : 0;
   const shouldWrap = isDiff ? false : ctx.options.codeWrap;
@@ -492,7 +390,7 @@ function renderCodeBlock(node: Code, ctx: RenderContext): string[] {
     const segments = wrapLimit !== undefined ? wrapCodeLine(line, wrapLimit) : [line];
     return segments.map((segment: string, segIdx: number) => {
       const highlighted =
-        ctx.options.highlighter?.(segment, node.lang ?? undefined) ?? ctx.style(segment, theme);
+        ctx.options.highlighter?.(segment, node.lang) ?? ctx.style(segment, theme);
       if (!ctx.options.codeGutter) return highlighted;
       const num =
         segIdx === 0 ? String(idx + 1).padStart(gutterWidth - 2, " ") : " ".repeat(gutterWidth - 1);
@@ -504,24 +402,18 @@ function renderCodeBlock(node: Code, ctx: RenderContext): string[] {
     return [`${contentLines.join("\n")}\n\n`];
   }
 
-  // Boxed block
   let maxLine = 0;
   for (const line of contentLines) {
     const width = visibleWidth(line);
     if (width > maxLine) maxLine = width;
   }
-  const minInner = node.lang ? node.lang.length + 2 : 0;
   const wrapTarget =
     ctx.options.codeWrap && ctx.options.width
       ? Math.min(maxLine, Math.max(1, ctx.options.width - 4))
       : maxLine;
   const labelRaw = node.lang ? `[${node.lang}]` : "";
   const labelStyled = labelRaw ? ctx.style(labelRaw, { dim: true }) : "";
-  const innerWidth = Math.max(
-    ctx.options.codeWrap ? wrapTarget : maxLine,
-    minInner,
-    labelRaw.length,
-  );
+  const innerWidth = Math.max(wrapTarget, labelRaw.length);
   const topPadding = Math.max(0, innerWidth - labelRaw.length + 1);
   const topRaw =
     labelRaw.length > 0
@@ -578,51 +470,28 @@ function renderInline(children: Paragraph["children"], ctx: RenderContext): stri
 }
 
 const HARD_BREAK = "\u000B";
+const paragraphBreak = new RegExp(`(\\n|${HARD_BREAK})`);
+
+const definitionPattern = /^\[[^\]]+]:\s+\S/;
 
 function normalizeParagraphInlineText(text: string): string {
   if (!text.includes("\n") && !text.includes(HARD_BREAK)) return text;
-
-  type BreakKind = "soft" | "hard";
-  const segments: Array<{ text: string; breakAfter?: BreakKind }> = [];
-  let current = "";
-
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === "\n" || ch === HARD_BREAK) {
-      segments.push({
-        text: current,
-        breakAfter: ch === HARD_BREAK ? "hard" : "soft",
-      });
-      current = "";
+  const segments = text.split(paragraphBreak);
+  let out = segments[0] ?? "";
+  for (let i = 1; i < segments.length; i += 2) {
+    const right = segments[i + 1] ?? "";
+    if (segments[i] === HARD_BREAK) {
+      out += "\n" + right;
       continue;
     }
-    current += ch;
-  }
-  segments.push({ text: current });
-
-  const defPattern = /^\[[^\]]+]:\s+\S/;
-  let out = segments[0]?.text ?? "";
-
-  for (let i = 0; i < segments.length - 1; i += 1) {
-    const kind = segments[i]?.breakAfter ?? "soft";
-    const left = segments[i]?.text ?? "";
-    const right = segments[i + 1]?.text ?? "";
-
-    if (kind === "hard") {
-      out += "\n";
-      out += right;
-      continue;
-    }
-
-    const leftTrim = left.trimStart();
-    const rightTrim = right.trimStart();
+    const left = segments[i - 1] ?? "";
     const keepNewline =
-      left === "" || right === "" || defPattern.test(leftTrim) || defPattern.test(rightTrim);
-
-    out += keepNewline ? "\n" : " ";
-    out += rightTrim;
+      !left ||
+      !right ||
+      definitionPattern.test(left.trimStart()) ||
+      definitionPattern.test(right.trimStart());
+    out += (keepNewline ? "\n" : " ") + right.trimStart();
   }
-
   return out;
 }
 
@@ -634,7 +503,7 @@ function renderLink(node: Link, ctx: RenderContext): string {
     return label;
   }
   if (ctx.options.hyperlinks && url) {
-    return osc8(url, label);
+    return `\u001B]8;;${url}\u0007${label}\u001B]8;;\u0007`;
   }
   if (url && label !== url) {
     return ctx.style(label, ctx.options.theme.link) + ctx.style(` (${url})`, { dim: true });
@@ -643,18 +512,15 @@ function renderLink(node: Link, ctx: RenderContext): string {
 }
 
 function renderTable(node: Table, ctx: RenderContext): string[] {
-  const header = node.children[0];
+  const cells = node.rows.map((row) => row.map((cell) => renderInline(cell, ctx)));
+  const header = cells[0];
   if (!header) return [];
-  const rows = node.children.slice(1);
-  const cells = [header, ...rows].map((row) =>
-    row.children.map((cell) => renderInline(cell.children, ctx)),
-  );
   let colCount = 0;
   for (const row of cells) {
     if (row.length > colCount) colCount = row.length;
   }
   const widths: number[] = Array.from({ length: colCount }, () => 1);
-  const aligns = node.align || [];
+  const aligns = node.align;
   const pad = ctx.options.tablePadding;
   const padStr = " ".repeat(Math.max(0, pad));
   const minContent = Math.max(1, ctx.options.tableEllipsis.length + 1);
@@ -694,11 +560,7 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
       const content = ctx.options.tableTruncate
         ? truncateCell(cell, target, ctx.options.tableEllipsis)
         : cell;
-      const wrapped = wrapText(
-        content,
-        ctx.options.wrap ? target : Number.MAX_SAFE_INTEGER,
-        ctx.options.wrap,
-      );
+      const wrapped = wrapText(content, target, ctx.options.wrap);
       return wrapped.map((l) => {
         const aligned = padCell(l, target, aligns[idx] ?? "left");
         const padded = `${padStr}${aligned}${padStr}`;
@@ -723,13 +585,8 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
     return out;
   };
 
-  const headerRows = renderRow(
-    header.children.map((c) => renderInline(c.children, ctx)),
-    true,
-  );
-  const bodyRows = rows.flatMap((r) =>
-    renderRow(r.children.map((c) => renderInline(c.children, ctx))),
-  );
+  const headerRows = renderRow(header, true);
+  const bodyRows = cells.slice(1).flatMap((row) => renderRow(row));
 
   if (ctx.options.tableBorder === "none") {
     const lines = [...headerRows, ...bodyRows].map((row) => row.join(" | ")).join("\n");
@@ -745,7 +602,7 @@ function renderTable(node: Table, ctx: RenderContext): string[] {
   const bottom = hLine(box.bSep, box.bottomLeft, box.bottomRight);
 
   const renderFlat = (rowsArr: string[][]) =>
-    rowsArr.map((r) => `${box.vSep}${r.map((c) => c).join(box.vSep)}${box.vSep}\n`).join("");
+    rowsArr.map((r) => `${box.vSep}${r.join(box.vSep)}${box.vSep}\n`).join("");
 
   const dense = ctx.options.tableDense;
   const out = [top, renderFlat(headerRows), dense ? "" : mid, renderFlat(bodyRows), bottom, "\n"];
@@ -787,7 +644,7 @@ function codeTokens(text: string): string[] {
   let visible = "";
   let last = 0;
   for (const match of text.matchAll(ansiRegex())) {
-    const index = match.index ?? 0;
+    const index = match.index;
     visible += text.slice(last, index);
     controls.push({ at: visible.length, text: match[0] });
     last = index + match[0].length;
@@ -848,16 +705,14 @@ function padCell(
   text: string,
   width: number,
   align: "left" | "right" | "center" | null | undefined = "left",
-  _padSpaces = 0,
 ): string {
-  const core = text;
-  const pad = width - stringWidth(stripAnsi(core));
-  if (pad <= 0) return core;
-  if (align === "right") return `${" ".repeat(pad)}${core}`;
+  const pad = width - visibleWidth(text);
+  if (pad <= 0) return text;
+  if (align === "right") return `${" ".repeat(pad)}${text}`;
   if (align === "center") {
     const left = Math.floor(pad / 2);
     const right = pad - left;
-    return `${" ".repeat(left)}${core}${" ".repeat(right)}`;
+    return `${" ".repeat(left)}${text}${" ".repeat(right)}`;
   }
-  return `${core}${" ".repeat(pad)}`;
+  return `${text}${" ".repeat(pad)}`;
 }

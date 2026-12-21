@@ -6,7 +6,7 @@ import { render } from "./index.js";
 import { themeNames } from "./types.js";
 import type { RenderOptions, ThemeName } from "./types.js";
 
-type CliArgs = Partial<RenderOptions> & {
+type CliArgs = RenderOptions & {
   in?: string;
   out?: string;
   help?: boolean;
@@ -50,45 +50,38 @@ function parseTableBorder(value: string): NonNullable<RenderOptions["tableBorder
  */
 export function handleStdoutEpipe(): void {
   process.stdout.on("error", (err: NodeJS.ErrnoException) => {
-    if (err && err.code === "EPIPE") {
+    if (err.code === "EPIPE") {
       process.exit(0);
       return;
     }
-    // For other stdout errors, fail fast but don't throw unhandled.
     console.error(err instanceof Error ? err.message : err);
     process.exit(1);
   });
 }
 
-/**
- * Parse CLI arguments into RenderOptions-ish object (plus in/out paths).
- */
+const booleanOptions = new Map<string, "codeWrap" | "codeBox" | "codeGutter" | "tableTruncate">([
+  ["--code-wrap", "codeWrap"],
+  ["--code-box", "codeBox"],
+  ["--code-gutter", "codeGutter"],
+  ["--table-truncate", "tableTruncate"],
+]);
+
 export function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {};
   for (let i = 2; i < argv.length; i += 1) {
     const a = argv[i];
     if (!a) continue;
-    if (a === "--no-wrap") args.wrap = false;
+    const option = booleanOptions.get(a.replace(/=(true|false)$/, ""));
+    if (option) args[option] = !a.endsWith("=false");
+    else if (a === "--no-wrap") args.wrap = false;
     else if (a === "--no-color") args.color = false;
     else if (a === "--no-links") args.hyperlinks = false;
-    else if (a === "--code-wrap") args.codeWrap = true;
-    else if (a === "--code-wrap=false") args.codeWrap = false;
-    else if (a === "--code-wrap=true") args.codeWrap = true;
-    else if (a === "--code-box") args.codeBox = true;
-    else if (a === "--code-box=false") args.codeBox = false;
-    else if (a === "--code-box=true") args.codeBox = true;
-    else if (a === "--code-gutter") args.codeGutter = true;
-    else if (a === "--code-gutter=true") args.codeGutter = true;
-    else if (a === "--code-gutter=false") args.codeGutter = false;
     else if (a.startsWith("--table-border=")) {
       args.tableBorder = parseTableBorder(a.slice("--table-border=".length));
     } else if (a === "--table-border") {
       args.tableBorder = parseTableBorder(readOptionValue(argv, i, a));
       i += 1;
     } else if (a === "--table-dense") args.tableDense = true;
-    else if (a === "--table-truncate") args.tableTruncate = true;
-    else if (a === "--table-truncate=false") args.tableTruncate = false;
-    else if (a === "--table-truncate=true") args.tableTruncate = true;
     else if (a === "--table-padding") {
       const next = readOptionValue(argv, i, a);
       args.tablePadding = parseIntegerOption(a, next, 0);
@@ -126,9 +119,6 @@ export function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-/**
- * CLI entrypoint.
- */
 function main(): void {
   handleStdoutEpipe();
   const { in: inputPath, out: outputPath, help, ...renderOptions } = parseArgs(process.argv);
@@ -185,7 +175,6 @@ export function isDirectCliInvocation(metaUrl: string, argv1?: string): boolean 
   }
 }
 
-// Only run the CLI when executed directly, not when imported for tests.
 if (isDirectCliInvocation(import.meta.url, process.argv[1])) {
   try {
     main();

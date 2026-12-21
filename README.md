@@ -1,4 +1,4 @@
-# Markdansi 🎨 — Markdown, dressed for the terminal.
+# Markdansi
 
 [![CI](https://img.shields.io/github/actions/workflow/status/steipete/Markdansi/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/steipete/Markdansi/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/markdansi?style=flat-square)](https://www.npmjs.com/package/markdansi)
@@ -62,7 +62,7 @@ console.log(strip("Read [the docs](https://example.com)."));
 
 ## Stream incremental Markdown
 
-`createMarkdownStreamer()` emits completed fragments without cursor movement or in-place redraw. Regular lines are emitted as they arrive; fenced code blocks and tables are buffered until they are complete.
+`createMarkdownStreamer()` emits completed fragments without cursor movement or in-place redraw. Ordinary lines appear as they arrive. The streamer buffers code blocks, tables, list items and blockquotes to preserve their layout.
 
 ```js
 import { createMarkdownStreamer, render } from "markdansi";

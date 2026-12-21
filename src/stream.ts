@@ -1,6 +1,6 @@
 import { marked } from "marked";
 
-export type MarkdownStreamerSpacing = "preserve" | "single" | "tight";
+type MarkdownStreamerSpacing = "preserve" | "single" | "tight";
 
 export type MarkdownStreamer = {
   /**
@@ -44,19 +44,13 @@ export type MarkdownStreamerOptions = {
 type FenceState = {
   char: "`" | "~";
   len: number;
-  closeCap: number;
 };
 
 type PendingBlock =
-  | { kind: "table"; committed: false; md: string }
-  | { kind: "table"; committed: true; md: string }
+  | { kind: "table"; committed: boolean; md: string }
   | { kind: "indented"; md: string }
   | { kind: "quote"; md: string }
   | { kind: "fence"; fence: FenceState; md: string };
-
-function normalizeNewlines(input: string): string {
-  return input.replace(/\r\n?/g, "\n");
-}
 
 function isThematicBreak(line: string): boolean {
   return /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/.test(line);
@@ -64,27 +58,27 @@ function isThematicBreak(line: string): boolean {
 
 // Continuation column is the list marker plus its padding (1-4 spaces).
 // A nested fence may sit up to three spaces past that column.
-function listContinuationColumn(line: string): number | null {
+function listMarker(line: string) {
   if (isThematicBreak(line)) return null;
-  const match = /^( {0,3})([-+*]|[0-9]{1,9}[.)])(.*)$/.exec(line);
-  const marker = match?.[2];
+  const match = /^( {0,3}(?:[-+*]|[0-9]{1,9}[.)]))(.*)$/.exec(line);
+  const marker = match?.[1];
   if (!match || !marker) return null;
-  const markerIndent = match[1]?.length ?? 0;
-  const after = match[3] ?? "";
-  if (after.trim() === "") return markerIndent + marker.length + 1;
+  const after = match[2] ?? "";
+  const content = after.trimStart();
   const whitespace = /^[ \t]+/.exec(after)?.[0];
-  if (!whitespace) return null;
-  const markerEnd = markerIndent + marker.length;
-  const contentColumn = leadingIndent(" ".repeat(markerEnd) + whitespace);
-  const padding = contentColumn - markerEnd;
-  return markerEnd + (padding > 4 ? 1 : padding);
+  if (content && !whitespace) return null;
+  const padding = content
+    ? leadingIndent(" ".repeat(marker.length) + whitespace) - marker.length
+    : 1;
+  const column = marker.length + (padding > 4 ? 1 : padding);
+  return { marker, column, content };
 }
 
 function isFenceStart(line: string): FenceState | null {
   const match = line.trimStart().match(/^(```+|~~~+)/);
   if (!match?.[1]) return null;
   const token = match[1];
-  return { char: token[0] === "~" ? "~" : "`", len: token.length, closeCap: 3 };
+  return { char: token[0] === "~" ? "~" : "`", len: token.length };
 }
 
 function isFenceEnd(line: string, fence: FenceState): boolean {
@@ -92,7 +86,7 @@ function isFenceEnd(line: string, fence: FenceState): boolean {
   let column = 0;
   while (line[index] === " " || line[index] === "\t") {
     const next = line[index] === "\t" ? column + 4 - (column % 4) : column + 1;
-    if (next > fence.closeCap) break;
+    if (next > 3) break;
     column = next;
     index += 1;
   }
@@ -119,11 +113,6 @@ function leadingIndent(line: string): number {
 }
 
 function isTableSeparator(line: string): boolean {
-  // Examples:
-  // | --- | --- |
-  // |:--- | ---:|
-  // --- | ---
-  // | --- |
   const trimmed = line.trim();
   if (!trimmed.includes("-") || (!trimmed.includes("|") && !trimmed.includes(":"))) return false;
   return /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/.test(trimmed);
@@ -135,12 +124,8 @@ function looksLikeTableRow(line: string): boolean {
 }
 
 function normalizeRenderedFragment(rendered: string): string {
-  // Markdansi intentionally prefixes some blocks (e.g. headings) with a newline when rendering
-  // whole documents. For streaming fragments, strip leading newlines to avoid double spacing.
-  const trimmedStart = rendered.replace(/^\n+/, "");
-  // For fragment streaming, normalize to a single trailing newline so spacing is controlled
-  // by the streamer (blank-line collapsing) rather than renderer block heuristics.
-  const trimmedEnd = trimmedStart.replace(/\n+$/, "");
+  // The streamer owns spacing between fragments.
+  const trimmedEnd = rendered.replace(/^\n+|\n+$/g, "");
   return `${trimmedEnd}\n`;
 }
 
@@ -149,17 +134,20 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
   const spacing: MarkdownStreamerSpacing = options.spacing ?? "single";
 
   let buffer = "";
+  let endedWithCR = false;
   let blankStreak = 0;
   let started = false;
   let paragraphOpen = false;
 
   let pending: PendingBlock | null = null;
-  let heldList: string | null = null;
-  let listContent: number | null = null;
-  let listEmpty = false;
-  let listSimple = false;
-  let listLazyParagraph = false;
-  let listParagraphPrefix = "- paragraph";
+  let list: {
+    md: string;
+    column: number;
+    empty: boolean;
+    simple: boolean;
+    lazyParagraph: boolean;
+    paragraphPrefix: string;
+  } | null = null;
 
   const emitBlankLine = () => {
     paragraphOpen = false;
@@ -199,16 +187,15 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
   };
 
   const flushHeldList = (): string => {
-    if (heldList === null) return "";
-    const line = heldList;
-    heldList = null;
+    if (!list) return "";
+    const line = list.md;
+    list = null;
     let out = emitRendered(line);
     for (const _blank of line.match(/\n+$/)?.[0] ?? "") out += emitBlankLine();
     return out;
   };
 
   const processLine = (line: string): string => {
-    // Fence mode: buffer everything until the closing fence.
     if (pending?.kind === "fence") {
       pending.md += `${line}\n`;
       if (isFenceEnd(line, pending.fence)) {
@@ -225,8 +212,7 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       return flushPending() + processLine(line);
     }
 
-    // Quote mode: hold the quoted lines so fences, tables and lists inside them keep their shape.
-    // A line without the marker ends the quote, so a lazy continuation line prints after it.
+    // Only explicit quote markers continue a streamed quote.
     if (pending?.kind === "quote") {
       if (isQuoteLine(line)) {
         pending.md += `${line}\n`;
@@ -249,85 +235,66 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       return "";
     }
 
-    // Blank line: flush any held header and emit spacing.
     if (line.trim().length === 0) {
-      if (heldList !== null) {
-        heldList += "\n";
-        listLazyParagraph = false;
+      if (list) {
+        list.md += "\n";
+        list.lazyParagraph = false;
         return "";
       }
-      return flushHeldList() + flushPending() + emitBlankLine();
+      return flushPending() + emitBlankLine();
     }
 
-    if (heldList !== null && isTableSeparator(line) && heldList.includes("|")) {
-      const header = `${heldList}\n${line}\n`;
+    // A header beginning with a dash can initially look like a list.
+    const candidate = pending?.kind === "table" ? pending.md : list?.md;
+    if (candidate?.includes("|") && isTableSeparator(line)) {
+      const header = `${candidate}\n${line}\n`;
       if (marked.lexer(header, { gfm: true })[0]?.type === "table") {
-        heldList = null;
-        listContent = null;
+        list = null;
         pending = { kind: "table", committed: true, md: header };
         return "";
       }
     }
+    if (pending?.kind === "table") return flushPending() + processLine(line);
 
-    // If we held a possible table header, check if this line starts a table.
-    if (pending?.kind === "table" && !pending.committed) {
-      if (isTableSeparator(line) && looksLikeTableRow(pending.md)) {
-        const header = `${pending.md}\n${line}\n`;
-        if (marked.lexer(header, { gfm: true })[0]?.type === "table") {
-          const out = flushHeldList();
-          pending = { kind: "table", committed: true, md: header };
-          return out;
-        }
-      }
-      const out = flushHeldList() + flushPending();
-      return out + processLine(line);
-    }
-
+    const indent = leadingIndent(line);
     // Keep the complete item, including nested lists, code and further fences.
-    if (heldList !== null && listContent !== null) {
+    if (list) {
       // A blank line ends an item that has no content beyond its marker.
-      if (listEmpty && heldList.endsWith("\n")) {
-        listContent = null;
+      if (list.empty && list.md.endsWith("\n")) {
         return flushHeldList() + processLine(line);
       }
-      let continues = leadingIndent(line) >= listContent;
+      let continues = indent >= list.column;
       if (!continues) {
-        const probe = listLazyParagraph ? listParagraphPrefix : heldList;
+        const probe = list.lazyParagraph ? list.paragraphPrefix : list.md;
         const tokens = marked.lexer(`${probe}\n${line}\n`, { gfm: true });
         continues =
           tokens.length === 1 && tokens[0]?.type === "list" && tokens[0].items.length === 1;
       }
       if (continues) {
-        listEmpty = false;
-        if (listSimple && leadingIndent(line) >= listContent) {
+        list.empty = false;
+        if (list.simple && indent >= list.column) {
           const block = marked.lexer(line.trimStart(), { gfm: true });
-          listSimple =
-            leadingIndent(line) < listContent + 4 &&
-            block.length === 1 &&
-            block[0]?.type === "paragraph";
-          if (listSimple) listLazyParagraph = true;
+          list.simple =
+            indent < list.column + 4 && block.length === 1 && block[0]?.type === "paragraph";
+          if (list.simple) list.lazyParagraph = true;
         }
-        if (leadingIndent(line) < listContent) listLazyParagraph = true;
-        else if (listLazyParagraph) {
+        if (indent < list.column) list.lazyParagraph = true;
+        else if (list.lazyParagraph) {
           const probe = marked.lexer(`paragraph\n${line.trimStart()}\n`, { gfm: true });
-          listLazyParagraph = probe.length === 1 && probe[0]?.type === "paragraph";
+          list.lazyParagraph = probe.length === 1 && probe[0]?.type === "paragraph";
         }
-        heldList += `\n${line}`;
+        list.md += `\n${line}`;
         return "";
       }
-      listContent = null;
       return flushHeldList() + processLine(line);
     }
 
-    const paragraphProbe = paragraphOpen
-      ? marked.lexer(`paragraph\n${line}\n`, { gfm: true })
-      : null;
-    const paragraphContinuation =
-      paragraphProbe?.length === 1 && paragraphProbe[0]?.type === "paragraph";
-    if (
-      paragraphContinuation &&
-      (leadingIndent(line) >= 4 || listContinuationColumn(line) !== null)
-    ) {
+    const item = listMarker(line);
+    const paragraphProbe =
+      paragraphOpen && (indent >= 4 || item)
+        ? marked.lexer(`paragraph\n${line}\n`, { gfm: true })
+        : null;
+    if (paragraphProbe?.length === 1 && paragraphProbe[0]?.type === "paragraph") {
       let text = line.trimStart();
       if (marked.lexer(text, { gfm: true })[0]?.type !== "paragraph") {
         // Escaping the block marker retains inline parsing of a paragraph continuation.
@@ -337,62 +304,51 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       return emitRendered(text);
     }
 
-    if (leadingIndent(line) >= 4 && listContent === null) {
-      const out = flushHeldList() + flushPending();
+    if (indent >= 4) {
       pending = { kind: "indented", md: `${line}\n` };
-      return out;
+      return "";
     }
 
     if (isQuoteLine(line)) {
-      listContent = null;
-      const out = flushHeldList() + flushPending();
       pending = { kind: "quote", md: `${line}\n` };
-      return out;
+      return "";
     }
 
-    // Fence start: keep a child fence with its list item so render() can nest it.
-    const fenceStart = isFenceStart(line);
-    if (fenceStart) {
-      listContent = null;
-      const out = flushHeldList() + flushPending();
-      if (leadingIndent(line) >= 4) {
-        pending = { kind: "indented", md: `${line}\n` };
-        return out;
-      }
-      pending = { kind: "fence", fence: fenceStart, md: `${line}\n` };
-      return out;
+    const fence = isFenceStart(line);
+    if (fence) {
+      pending = { kind: "fence", fence, md: `${line}\n` };
+      return "";
     }
 
-    const column = listContinuationColumn(line);
-    if (column !== null) {
-      const out = flushHeldList();
-      heldList = line;
-      listContent = column;
-      const marker = line.match(/^( {0,3}(?:[-+*]|[0-9]{1,9}[.)]))/)?.[0] ?? "-";
-      listEmpty = line.slice(marker.length).trim() === "";
-      const content = marked.lexer(line.slice(marker.length).trimStart(), { gfm: true });
-      listSimple = content.length === 1 && content[0]?.type === "paragraph";
-      listParagraphPrefix = marker + " ".repeat(Math.max(1, column - marker.length)) + "paragraph";
-      listLazyParagraph = false;
+    if (item) {
+      const { column, marker, content } = item;
+      const tokens = marked.lexer(content, { gfm: true });
+      list = {
+        md: line,
+        column,
+        empty: !content,
+        simple: tokens.length === 1 && tokens[0]?.type === "paragraph",
+        lazyParagraph: false,
+        paragraphPrefix: marker + " ".repeat(column - marker.length) + "paragraph",
+      };
       paragraphOpen = false;
-      return out;
+      return "";
     }
 
-    // Potential table header: delay emission until we see the next line.
     if (looksLikeTableRow(line)) {
-      const out = flushHeldList();
-      listContent = null;
       pending = { kind: "table", committed: false, md: line };
-      return out;
+      return "";
     }
 
-    listContent = null;
-    return flushHeldList() + emitRendered(line);
+    return emitRendered(line);
   };
 
   const push = (delta: string): string => {
     if (!delta) return "";
-    buffer += normalizeNewlines(delta);
+    // A CR already emitted a newline, even when its LF arrives in another chunk.
+    const text = endedWithCR && delta.startsWith("\n") ? delta.slice(1) : delta;
+    endedWithCR = delta.endsWith("\r");
+    buffer += text.replace(/\r\n?/g, "\n");
     let out = "";
     while (true) {
       const idx = buffer.indexOf("\n");
@@ -413,6 +369,7 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
       buffer = "";
     }
 
+    endedWithCR = false;
     out += flushHeldList();
     out += flushPending();
 
@@ -421,15 +378,12 @@ export function createMarkdownStreamer(options: MarkdownStreamerOptions): Markdo
 
   const reset = () => {
     buffer = "";
+    endedWithCR = false;
     blankStreak = 0;
     started = false;
     paragraphOpen = false;
     pending = null;
-    heldList = null;
-    listContent = null;
-    listLazyParagraph = false;
-    listEmpty = false;
-    listSimple = false;
+    list = null;
   };
 
   return { push, finish, reset };

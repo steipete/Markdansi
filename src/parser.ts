@@ -1,6 +1,6 @@
 import { decodeNamedCharacterReference } from "decode-named-character-reference";
 import { marked, type Token, type Tokens } from "marked";
-import type { BlockNode, Code, InlineNode, ListItem, Root, TableCell, TableRow } from "./ast.js";
+import type { BlockNode, InlineNode, ListItem } from "./ast.js";
 
 const CHARACTER_REFERENCE = /&(#\d+|#x[\da-f]+|[a-z][\da-z]+);/giu;
 
@@ -85,7 +85,6 @@ function convertInlineTokens(tokens: Token[] | undefined): InlineNode[] {
         nodes.push({
           type: "link",
           url: decodeEntities(link.href),
-          title: link.title ? decodeEntities(link.title) : link.title,
           children: convertInlineTokens(link.tokens),
         });
         break;
@@ -103,39 +102,10 @@ function convertInlineTokens(tokens: Token[] | undefined): InlineNode[] {
   return nodes;
 }
 
-function convertCode(token: Tokens.Code): Code {
-  const info = token.lang?.trim() ?? "";
-  const separator = info.search(/\s/u);
-  const lang = separator >= 0 ? info.slice(0, separator) : info;
-  const meta = separator >= 0 ? info.slice(separator).trim() : "";
-  return {
-    type: "code",
-    value: token.text,
-    ...(lang ? { lang } : {}),
-    ...(meta ? { meta } : {}),
-  };
-}
-
 function convertListItem(item: Tokens.ListItem): ListItem {
   return {
-    type: "listItem",
     checked: item.task ? Boolean(item.checked) : null,
-    spread: item.loose,
     children: convertBlockTokens(item.tokens),
-  };
-}
-
-function convertTableCell(cell: Tokens.TableCell): TableCell {
-  return {
-    type: "tableCell",
-    children: convertInlineTokens(cell.tokens),
-  };
-}
-
-function convertTableRow(cells: Tokens.TableCell[]): TableRow {
-  return {
-    type: "tableRow",
-    children: cells.map(convertTableCell),
   };
 }
 
@@ -159,7 +129,6 @@ function convertBlockToken(token: Token): BlockNode | null {
       const heading = token as Tokens.Heading;
       return {
         type: "heading",
-        depth: heading.depth,
         children: convertInlineTokens(heading.tokens),
       };
     }
@@ -175,19 +144,27 @@ function convertBlockToken(token: Token): BlockNode | null {
       return {
         type: "list",
         ordered: list.ordered,
-        start: list.ordered && typeof list.start === "number" ? list.start : null,
+        start: typeof list.start === "number" ? list.start : 1,
         spread: list.loose,
         children: list.items.map(convertListItem),
       };
     }
-    case "code":
-      return convertCode(token as Tokens.Code);
+    case "code": {
+      const code = token as Tokens.Code;
+      return {
+        type: "code",
+        value: code.text,
+        lang: code.lang?.trim().split(/\s/u, 1)[0] || undefined,
+      };
+    }
     case "table": {
       const table = token as Tokens.Table;
       return {
         type: "table",
         align: table.align,
-        children: [convertTableRow(table.header), ...table.rows.map(convertTableRow)],
+        rows: [table.header, ...table.rows].map((row) =>
+          row.map((cell) => convertInlineTokens(cell.tokens)),
+        ),
       };
     }
     case "def": {
@@ -197,7 +174,7 @@ function convertBlockToken(token: Token): BlockNode | null {
         type: "definition",
         identifier: definition.tag,
         url: decodeEntities(definition.href),
-        title: title || null,
+        title,
       };
     }
     default:
@@ -212,9 +189,6 @@ function convertBlockTokens(tokens: Token[]): BlockNode[] {
   });
 }
 
-export function parse(markdown: string): Root {
-  return {
-    type: "root",
-    children: convertBlockTokens(marked.lexer(markdown, { gfm: true })),
-  };
+export function parse(markdown: string): BlockNode[] {
+  return convertBlockTokens(marked.lexer(markdown, { gfm: true }));
 }

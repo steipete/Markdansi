@@ -2,12 +2,11 @@
 
 ## Unreleased
 
-- Streaming: hold a blockquote until it ends, so fenced code, tables and lists inside it render as they do in `render()`.
+- Streaming: treat CRLF split across chunks as one line break, including inside code fences.
+- Streaming: hold a blockquote until it ends, so fenced code, tables and lists inside it render as they do in `render()`. Thanks @devYRPauli (#47).
 - Streaming: preserve one-column tables, empty table rows, and nested list fences. Thanks @SebTardif.
 - Rendering: measure very large tables without argument-limit crashes, and keep grapheme clusters and ANSI controls whole when wrapping code. Thanks @SebTardif.
-- Dependencies: refresh compatible runtime and development packages and the Vite security override.
-
-- Dependencies: refresh Marked, Vitest, Oxlint, and compatible transitive tooling while retaining the Node.js 22 floor and updating the Vite security override.
+- Dependencies: refresh Marked, ANSI and hyperlink handling, Vitest, TypeScript, Oxc, pnpm and the Vite security override while retaining Node.js 22 support.
 
 ## 0.3.9 (2026-11-15)
 

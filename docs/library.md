@@ -33,7 +33,7 @@ void import("markdansi").then(({ render }) => {
 | `codeBox`       | `boolean`, `true`                        | Draw a box around fenced code.                           |
 | `codeGutter`    | `boolean`, `false`                       | Show one-based code line numbers.                        |
 | `codeWrap`      | `boolean`, `true`                        | Wrap code lines to the available width.                  |
-| `highlighter`   | function                                 | Transform fenced-code text before Markdansi lays it out. |
+| `highlighter`   | function                                 | Style each code segment after wrapping.                  |
 
 The built-in theme names are `default`, `dim`, `bright`, `solarized`, `monochrome`, and `contrast`. Theme entries accept named colors, `#rrggbb` colors, numeric ANSI-256 colors, and style flags.
 
@@ -43,10 +43,10 @@ The built-in theme names are `default`, `dim`, `bright`, `solarized`, `monochrom
 - Each nested list level adds `listIndent` spaces. Item content wraps to the width left beside its marker; continuation lines use `listIndent` spaces and retain child list or code indentation.
 - Blockquotes reserve the prefix width before laying out child blocks, preserving code borders, list indentation, and nested quote prefixes. Long headings wrap to the available width.
 - Tables use Unicode borders by default, honor GFM alignment, and shrink or truncate cells to fit the render width where possible.
-- Fenced code uses a box by default, displays a language label when present, and can wrap or show a line-number gutter. Large documents, tables, and heavily wrapped code blocks are measured without depending on the runtime argument-count limit. Code wraps on whole grapheme clusters and preserves ANSI control sequences.
+- Multi-line fenced code uses a box by default, displays a language label when present, and can wrap or show a line-number gutter. Single-line code stays unboxed. Diff blocks do not wrap. Large documents, tables, and heavily wrapped code blocks are measured without depending on the runtime argument-count limit. Code wraps on whole grapheme clusters and preserves ANSI control sequences.
 - Streaming keeps fenced code buffered until a closer of the same marker with at least the opening length, only spaces or tabs after it. A top-level closer may use up to three leading spaces; a fence under a list item may also close at that item's indent. A top-level four-space indented block stays literal code.
 - Links use OSC-8 when enabled and supported; automatic detection honors the terminal capabilities and `FORCE_HYPERLINK` override. Without hyperlinks, inline links render as `label (URL)` and autolinks render as the URL.
-- `wrap: false` disables hard wrapping and causes `width` to be ignored.
+- `wrap: false` disables hard wrapping. Table truncation is controlled separately by `tableTruncate`.
 - Paragraphs and wrapped table cells keep source spacing within phrases when moving trailing articles or prepositions to the next line.
 - Chinese, Japanese, and Korean text can wrap without spaces, preserving grapheme clusters, styles, and hyperlinks. Opening punctuation stays with the following text; closing punctuation stays with the preceding text. Unbreakable words or punctuation groups wider than the available width can still overflow.
 - With `color: true`, wrapping preserves input terminal controls such as OSC progress sequences once and in order, including during streaming. With `color: false`, input ANSI controls are stripped along with generated styles.
@@ -59,6 +59,13 @@ Markdansi does not render images, footnotes, or math, and it does not interpret 
 
 `createMarkdownStreamer(options)` accepts appended Markdown chunks through `push()` and flushes remaining content through `finish()`. `reset()` clears its state for reuse.
 
-The only streaming mode is `hybrid`. It emits complete ordinary lines immediately, holds a list item, its indented continuation text, and nested fences until the item ends so all child blocks keep their nesting, holds consecutive quoted lines until a line without the `>` marker so fences, tables and lists inside a blockquote keep their shape, buffers fenced code until its closing fence, and buffers tables until the table ends. Tables must have a pipe in the header so ordinary lines can still emit immediately. One-column tables, pipe-free body rows, and rows with empty cells are preserved until a Markdown block boundary. Both backtick and tilde fences are buffered even without a language label, so Markdown inside code stays literal. The `spacing` option accepts `preserve`, `single` (the default), or `tight`.
+The `hybrid` mode emits complete ordinary lines immediately. CRLF counts as one newline even when the two characters arrive in separate chunks. The `spacing` option accepts `preserve`, `single` (the default), or `tight`.
+
+The streamer buffers these blocks to preserve their layout.
+
+- List items include continuation text, nested lists and child fences.
+- Consecutive lines with a `>` marker form a blockquote. The first unmarked line ends the quote.
+- Backtick and tilde fences stay buffered until their closing fence, including when the opener has no language label.
+- Tables need a pipe in the header to distinguish them from ordinary lines. One-column tables, pipe-free body rows and empty cells stay together until a Markdown block boundary.
 
 The supplied `render(markdown)` callback must return a self-contained fragment without relying on prior terminal state. Streaming output is append-only and does not move the cursor.
