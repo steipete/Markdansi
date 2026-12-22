@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- CLI: reject blank file paths and missing file option values before reading stdin or writing output, and wait for delayed input from pipes.
+- CLI: add `--version` and `-V` and include the linked CLI, library and highlighting guides in the npm package.
+- Development: update Vite, Oxfmt and Oxlint after the 24-hour cooldown.
 - Rendering: drop the trailing newline Marked leaves on code text, so indented code at the end of a file and a fence that ends in a blank line get no extra empty row. A one-line indented block at the end of a file now renders without a box. Thanks @devYRPauli (#51).
 
 ## 0.3.10 (2026-12-21)
