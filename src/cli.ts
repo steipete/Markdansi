@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { render } from "./index.js";
 import { themeNames } from "./types.js";
@@ -10,6 +11,7 @@ type CliArgs = RenderOptions & {
   in?: string;
   out?: string;
   help?: boolean;
+  version?: boolean;
 };
 
 function readOptionValue(
@@ -21,6 +23,14 @@ function readOptionValue(
   const value = argv[index + 1];
   if (value === undefined || (!allowLeadingDashes && value.startsWith("--"))) {
     throw new Error(`${option} requires a value`);
+  }
+  return value;
+}
+
+function readFileOption(argv: string[], index: number, option: string): string {
+  const value = readOptionValue(argv, index, option);
+  if (!value.trim() || value === "-h" || value === "-V") {
+    throw new Error(`${option} requires a non-blank file path`);
   }
   return value;
 }
@@ -70,7 +80,7 @@ export function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {};
   for (let i = 2; i < argv.length; i += 1) {
     const a = argv[i];
-    if (!a) continue;
+    if (a === undefined) continue;
     const option = booleanOptions.get(a.replace(/=(true|false)$/, ""));
     if (option) args[option] = !a.endsWith("=false");
     else if (a === "--no-wrap") args.wrap = false;
@@ -90,10 +100,10 @@ export function parseArgs(argv: string[]): CliArgs {
       args.tableEllipsis = readOptionValue(argv, i, a, true);
       i += 1;
     } else if (a === "--in") {
-      args.in = readOptionValue(argv, i, a, true);
+      args.in = readFileOption(argv, i, a);
       i += 1;
     } else if (a === "--out") {
-      args.out = readOptionValue(argv, i, a, true);
+      args.out = readFileOption(argv, i, a);
       i += 1;
     } else if (a === "--width") {
       const next = readOptionValue(argv, i, a);
@@ -112,6 +122,8 @@ export function parseArgs(argv: string[]): CliArgs {
       args.quotePrefix = readOptionValue(argv, i, a, true);
       i += 1;
     } else if (a === "--help" || a === "-h") args.help = true;
+    else if (a === "--version" || a === "-V") args.version = true;
+    else if (!a.trim()) throw new Error("input file path must not be blank");
     else if (a.startsWith("-")) throw new Error(`unknown option: ${a}`);
     else if (!args.in) args.in = a;
     else throw new Error(`unexpected positional argument: ${a}`);
@@ -119,9 +131,15 @@ export function parseArgs(argv: string[]): CliArgs {
   return args;
 }
 
-function main(): void {
+async function main(): Promise<void> {
   handleStdoutEpipe();
-  const { in: inputPath, out: outputPath, help, ...renderOptions } = parseArgs(process.argv);
+  const {
+    in: inputPath,
+    out: outputPath,
+    help,
+    version,
+    ...renderOptions
+  } = parseArgs(process.argv);
   if (help) {
     process.stdout.write(`markdansi [FILE] [options]
 
@@ -130,6 +148,8 @@ function main(): void {
   cat file.md | markdansi      Read from stdin
 
 Options:
+  -h, --help          Show this help
+  -V, --version       Show the installed version
   --in FILE           Input file (default: stdin)
   --out FILE          Output file (default: stdout)
   --width N           Wrap width (default: TTY cols or 80)
@@ -148,12 +168,17 @@ Options:
   --code-box[=true|false]    Box code blocks (default true)
   --code-gutter[=true|false] Show code line numbers (default false)
 `);
-    process.exit(0);
+    return;
+  }
+  if (version) {
+    const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    process.stdout.write(`${pkg.version}\n`);
+    return;
   }
   const input =
     inputPath && inputPath !== "-"
       ? fs.readFileSync(path.resolve(inputPath), "utf8")
-      : fs.readFileSync(0, "utf8");
+      : await text(process.stdin.setEncoding("utf8"));
 
   const output = render(input, renderOptions);
 
@@ -176,10 +201,8 @@ export function isDirectCliInvocation(metaUrl: string, argv1?: string): boolean 
 }
 
 if (isDirectCliInvocation(import.meta.url, process.argv[1])) {
-  try {
-    main();
-  } catch (error) {
+  void main().catch((error: unknown) => {
     console.error(`markdansi: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
-  }
+  });
 }

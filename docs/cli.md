@@ -11,7 +11,7 @@ markdansi README.md
 markdansi --in README.md
 ```
 
-With no input file, Markdansi reads stdin. `--in -` selects stdin explicitly.
+With no input file, Markdansi waits for stdin until EOF. `--in -` selects stdin explicitly. An empty or whitespace-only path is an error for positional files, `--in` and `--out`. Prefix filenames that look like options with `./`, for example `--out ./--help`.
 
 ```sh
 cat README.md | markdansi
@@ -28,6 +28,7 @@ markdansi README.md --out README.ansi
 | Option                           | Description                                                               |
 | -------------------------------- | ------------------------------------------------------------------------- |
 | `-h`, `--help`                   | Show CLI help.                                                            |
+| `-V`, `--version`                | Print the installed package version and exit.                             |
 | `--in FILE`                      | Read from `FILE`; use `-` for stdin.                                      |
 | `--out FILE`                     | Write to `FILE` instead of stdout.                                        |
 | `--width N`                      | Set the wrap width; defaults to the terminal width or 80.                 |

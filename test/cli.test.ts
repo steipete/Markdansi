@@ -1,4 +1,5 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +21,54 @@ describe("cli entry detection", () => {
 });
 
 describe("cli input args", () => {
+  it.each(["--in", "--out"])("requires a non-blank file after %s", (flag) => {
+    for (const values of [[], [""], ["  \t"], ["--no-color"], ["--help"], ["-h"], ["-V"]]) {
+      expect(() => parseArgs(["node", "cli", flag, ...values])).toThrow(flag);
+    }
+    expect(parseArgs(["node", "cli", flag, "./--help"])).toMatchObject({
+      [flag.slice(2)]: "./--help",
+    });
+  });
+
+  it.each(["", "  "])("rejects a blank positional file %j", (file) => {
+    expect(() => parseArgs(["node", "cli", file])).toThrow("file");
+  });
+
+  it("shows the package version without opening files", () => {
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/cli.ts", "--version", "missing.md"],
+      { encoding: "utf8" },
+    );
+    const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${version}\n`);
+    expect(result.stderr).toBe("");
+  });
+
+  it("waits for a pipe that is open before the first Markdown arrives", async () => {
+    // Load the CLI with a nonblocking stdin and notify the parent after startup.
+    const setup =
+      "process.stdin; process.argv[1] = 'src/cli.ts'; await import('./src/cli.ts'); process.send('ready');";
+    const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", setup], {
+      stdio: ["pipe", "pipe", "pipe", "ipc"],
+      timeout: 4000,
+    });
+    child.once("message", () => child.stdin.end("# Piped 🐾\n"));
+    let output = "";
+    let errors = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      output += chunk;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      errors += chunk;
+    });
+    const [code] = await once(child, "close");
+    expect(code).toBe(0);
+    expect(errors).toBe("");
+    expect(output.trim()).toBe("Piped 🐾");
+  });
+
   it("uses the first positional argument as the input file", () => {
     expect(parseArgs(["node", "cli", "input.md", "--no-color"])).toMatchObject({
       in: "input.md",

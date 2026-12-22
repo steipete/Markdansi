@@ -55,6 +55,8 @@ The built-in theme names are `default`, `dim`, `bright`, `solarized`, `monochrom
 
 Markdansi does not render images, footnotes, or math, and it does not interpret raw HTML or bundle a syntax highlighter.
 
+A final newline terminates the last code line. Intentional blank lines at the end of a fence still occupy rows.
+
 ## Streaming
 
 `createMarkdownStreamer(options)` accepts appended Markdown chunks through `push()` and flushes remaining content through `finish()`. `reset()` clears its state for reuse.

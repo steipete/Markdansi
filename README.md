@@ -16,6 +16,7 @@ Markdansi renders GitHub Flavored Markdown as wrapped ANSI output for Node.js te
 Markdansi requires Node.js 22 or newer. Run the CLI without installing it:
 
 ```sh
+npx markdansi --version
 npx markdansi README.md
 ```
 
