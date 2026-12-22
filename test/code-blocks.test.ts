@@ -224,6 +224,18 @@ ${Array.from({ length: 12 }, (_, i) => `l${i + 1}`).join("\n")}
     expect(out.startsWith("┌")).toBe(false);
     expect(out.trim()).toBe("solo");
   });
+
+  it("does not add an empty row for the trailing newline of indented code", () => {
+    const out = render("Install it:\n\n    npm install markdansi\n", { color: false, wrap: false });
+    expect(out).toBe("Install it:\nnpm install markdansi\n\n");
+  });
+
+  it("keeps one row for one blank line at the end of a fence", () => {
+    const out = render("```\na\nb\n\n```", { color: false, wrap: false });
+    expect(out).toBe(
+      "\u250c \u2500 \u2510\n\u2502 a \u2502\n\u2502 b \u2502\n\u2502   \u2502\n\u2514\u2500\u2500\u2500\u2518\n\n",
+    );
+  });
 });
 
 it("wraps printable ASCII code without requiring ICU segmentation", () => {

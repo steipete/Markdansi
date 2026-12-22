@@ -153,7 +153,8 @@ function convertBlockToken(token: Token): BlockNode | null {
       const code = token as Tokens.Code;
       return {
         type: "code",
-        value: code.text,
+        // Marked's own renderer drops this newline; kept, it renders as an empty row.
+        value: code.text.replace(/\n$/u, ""),
         lang: code.lang?.trim().split(/\s/u, 1)[0] || undefined,
       };
     }
